@@ -1,5 +1,7 @@
+import unicodedata
 from decimal import Decimal
 
+from django.db import models
 from rest_framework import serializers
 
 from catalog.exceptions import Conflict
@@ -10,6 +12,29 @@ from catalog.search import SearchCriteria
 MAX_SEARCH_WORDS = 10
 
 CYCLE_MESSAGE = "A category cannot be moved under itself or one of its subcategories."
+
+
+class NormalizedCharField(serializers.CharField):
+    """Text normalized to Unicode NFC, the composed form of every character.
+
+    The same letter can arrive in two forms that look identical: "й" as one
+    code point, or as "и" followed by a combining breve (some phones, macOS,
+    text copied from PDFs or supplier files). MariaDB's LIKE treats the two
+    as different, so a search would silently miss products. Normalizing all
+    text on the way in means stored data and queries always use one form.
+    """
+
+    def to_internal_value(self, data):
+        return unicodedata.normalize("NFC", super().to_internal_value(data))
+
+
+class CatalogModelSerializer(serializers.ModelSerializer):
+    # Every text field of a model, present or future, is normalized.
+    serializer_field_mapping = {
+        **serializers.ModelSerializer.serializer_field_mapping,
+        models.CharField: NormalizedCharField,
+        models.TextField: NormalizedCharField,
+    }
 
 
 class SkuField(serializers.CharField):
@@ -23,7 +48,7 @@ class SkuField(serializers.CharField):
         return super().to_internal_value(data).upper()
 
 
-class CategorySerializer(serializers.ModelSerializer):
+class CategorySerializer(CatalogModelSerializer):
     class Meta:
         model = Category
         fields = ["id", "name", "parent", "version", "created_at", "updated_at"]
@@ -55,7 +80,7 @@ class CategorySerializer(serializers.ModelSerializer):
         return attrs
 
 
-class ProductSerializer(serializers.ModelSerializer):
+class ProductSerializer(CatalogModelSerializer):
     sku = SkuField(max_length=64, validators=[sku_validator])
     # Saves clients a request per product when they display the category.
     category_name = serializers.CharField(source="category.name", read_only=True)
@@ -91,7 +116,7 @@ class ProductSerializer(serializers.ModelSerializer):
 class ProductSearchParamsSerializer(serializers.Serializer):
     """Validates the query string of the search endpoint."""
 
-    q = serializers.CharField(
+    q = NormalizedCharField(
         required=False,
         allow_blank=True,
         max_length=100,
