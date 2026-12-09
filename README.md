@@ -1,5 +1,7 @@
 # Product Catalog Service
 
+[![CI](https://github.com/d-georgiev-91/product-catalog-service/actions/workflows/ci.yml/badge.svg)](https://github.com/d-georgiev-91/product-catalog-service/actions/workflows/ci.yml)
+
 A service for managing products and categories in an e-commerce system, with a search API.
 
 Built with Django, Django REST Framework, MariaDB and Docker Compose.
@@ -83,6 +85,10 @@ Linting and formatting:
 ruff check .
 ruff format .
 ```
+
+Every push to `main` and every pull request runs the same checks on GitHub Actions
+(`.github/workflows/ci.yml`): linting and formatting, a missing-migration check, OpenAPI schema
+validation, the whole test suite against MariaDB 11.8, and a build of the Docker image.
 
 ## API
 
