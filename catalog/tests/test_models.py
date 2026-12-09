@@ -155,6 +155,31 @@ def test_database_rejects_duplicate_name_under_the_same_parent(make_category):
         Category.objects.create(name="YOGURT", parent=parent)
 
 
+def test_database_rejects_duplicate_root_names(make_category):
+    # Roots have no parent, and a unique index never treats two NULLs as
+    # equal, so this relies on parent_key, where every root has 0.
+    make_category("Dairy")
+
+    with pytest.raises(IntegrityError):
+        make_category("DAIRY")
+
+
+def test_root_and_subcategory_may_share_a_name(make_category):
+    dairy = make_category("Dairy")
+
+    make_category("Dairy", parent=dairy)
+
+    assert Category.objects.filter(name="Dairy").count() == 2
+
+
+def test_deleted_root_releases_its_name(make_category):
+    soft_delete(make_category("Dairy"))
+
+    make_category("Dairy")
+
+    assert Category.all_objects.filter(name="Dairy", parent=None).count() == 2
+
+
 def test_default_manager_hides_deleted_rows(make_category):
     kept = make_category("Dairy")
     deleted = make_category("Bakery")

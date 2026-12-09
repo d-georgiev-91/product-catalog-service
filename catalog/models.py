@@ -1,5 +1,6 @@
 from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models
+from django.db.models.functions import Coalesce
 
 from catalog.base_models import SoftDeleteModel, TimestampedModel, VersionedModel, active_value
 
@@ -31,6 +32,14 @@ class Category(TimestampedModel, VersionedModel, SoftDeleteModel):
         output_field=models.CharField(max_length=100, null=True),
         db_persist=True,
     )
+    # The parent for the unique index below, with 0 for root categories: a
+    # unique index never treats two NULLs as equal, so on parent_id alone it
+    # would let two concurrent requests create the same root category.
+    parent_key = models.GeneratedField(
+        expression=Coalesce("parent", 0),
+        output_field=models.BigIntegerField(),
+        db_persist=True,
+    )
 
     # Extends the parent Meta, which is not inherited automatically, so the
     # default manager stays the one that hides deleted rows.
@@ -38,8 +47,8 @@ class Category(TimestampedModel, VersionedModel, SoftDeleteModel):
         verbose_name_plural = "categories"
         constraints = [
             models.UniqueConstraint(
-                fields=["parent", "active_name"],
-                name="unique_active_category_name_per_parent",
+                fields=["parent_key", "active_name"],
+                name="unique_active_category_name_per_level",
             ),
         ]
 

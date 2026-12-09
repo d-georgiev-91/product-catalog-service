@@ -194,6 +194,13 @@ compared in the same `UPDATE` statement that writes the change. Code that saves 
 directly, such as a script or a future background task, follows the same rule: saving an
 outdated instance raises `StaleObjectError` instead of overwriting a newer change.
 
+Duplicate SKUs and category names are checked before saving, but two requests can pass that
+check at the same moment; a unique index in the database then rejects the second one, which is
+answered with `409`. MariaDB has no partial indexes, so the unique indexes are on generated
+columns: the SKU or name is `NULL` for deleted rows, which never collide, so deleted rows release
+their SKU or name; and root categories get the parent key `0`, because two roots with a `NULL`
+parent would never collide either.
+
 Versions protect one row at a time, but one rule spans two tables: an active product or
 subcategory never belongs to a deleted category. Deleting a category and adding something to
 it at the same moment could each pass their check and then both write. That's why both

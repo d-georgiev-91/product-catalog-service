@@ -106,6 +106,59 @@ def test_category_is_not_moved_under_a_parent_deleted_after_validation(
     assert Category.objects.get(pk=category.pk).parent is None
 
 
+@pytest.mark.parametrize("parent_name", [None, "Food"], ids=["root", "subcategory"])
+def test_duplicate_name_saved_after_validation_is_a_conflict(
+    api_client, make_category, monkeypatch, parent_name
+):
+    parent = make_category(parent_name) if parent_name else None
+    original_validate = CategorySerializer.validate
+
+    def validate_while_someone_creates_the_same_name(self, attrs):
+        # Both requests have passed the duplicate check; the other one saves first.
+        attrs = original_validate(self, attrs)
+        Category.objects.create(name="Dairy", parent=parent)
+        return attrs
+
+    monkeypatch.setattr(
+        CategorySerializer, "validate", validate_while_someone_creates_the_same_name
+    )
+
+    response = api_client.post(
+        reverse("category-list"),
+        {"name": "dairy", "parent": parent.pk if parent else None},
+        format="json",
+    )
+
+    assert response.status_code == 409
+    assert Category.objects.filter(name="Dairy", parent=parent).count() == 1
+
+
+def test_rename_to_a_root_name_saved_after_validation_is_a_conflict(
+    api_client, make_category, monkeypatch
+):
+    bakery = make_category("Bakery")
+    original_validate = CategorySerializer.validate
+
+    def validate_while_someone_creates_the_same_name(self, attrs):
+        attrs = original_validate(self, attrs)
+        Category.objects.create(name="Dairy")
+        return attrs
+
+    monkeypatch.setattr(
+        CategorySerializer, "validate", validate_while_someone_creates_the_same_name
+    )
+
+    response = api_client.patch(
+        reverse("category-detail", args=[bakery.pk]),
+        {"name": "Dairy"},
+        format="json",
+        **if_match(bakery),
+    )
+
+    assert response.status_code == 409
+    assert Category.objects.get(pk=bakery.pk).name == "Bakery"
+
+
 # Real concurrency: two threads, each with its own database connection. The
 # data must be committed for the other connection to see it, hence
 # transaction=True. Events force the dangerous interleaving every time.
