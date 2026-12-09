@@ -3,7 +3,7 @@ from rest_framework import status
 from rest_framework.exceptions import APIException
 from rest_framework.views import exception_handler as drf_exception_handler
 
-from catalog.models import StaleObjectError
+from catalog.base_models import StaleObjectError
 
 
 class Conflict(APIException):

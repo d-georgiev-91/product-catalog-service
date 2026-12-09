@@ -4,8 +4,9 @@ import pytest
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from catalog.base_models import StaleObjectError
 from catalog.exceptions import exception_handler
-from catalog.models import Category, CategoryTreeLock, Product, StaleObjectError
+from catalog.models import Category, CategoryTreeLock, Product
 
 
 def soft_delete(instance):
