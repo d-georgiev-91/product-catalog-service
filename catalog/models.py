@@ -15,7 +15,23 @@ class TimestampedModel(models.Model):
         abstract = True
 
 
-class Category(TimestampedModel):
+class VersionedModel(models.Model):
+    # Changes on every update, so clients can detect concurrent modifications
+    # (optimistic concurrency, like rowversion in SQL Server).
+    version = models.PositiveIntegerField(default=1, editable=False)
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            self.version += 1
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {*kwargs["update_fields"], "version"}
+        super().save(*args, **kwargs)
+
+
+class Category(TimestampedModel, VersionedModel):
     name = models.CharField(max_length=100)
     # PROTECT: a category with subcategories cannot be deleted by accident.
     parent = models.ForeignKey(
@@ -39,7 +55,7 @@ class Category(TimestampedModel):
         return self.name
 
 
-class Product(TimestampedModel):
+class Product(TimestampedModel, VersionedModel):
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True)
     image = models.URLField(max_length=500, blank=True)
