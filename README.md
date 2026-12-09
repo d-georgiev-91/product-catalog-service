@@ -2,11 +2,10 @@
 
 [![CI](https://github.com/d-georgiev-91/product-catalog-service/actions/workflows/ci.yml/badge.svg)](https://github.com/d-georgiev-91/product-catalog-service/actions/workflows/ci.yml)
 
-A service for managing products and categories in an e-commerce system, with a search API.
+A service for managing the products and categories of an e-commerce catalog, with a search API.
 
-Built with Django, Django REST Framework, MariaDB and Docker Compose.
-
-> Work in progress.
+Built with Python 3.14, Django 6.1, Django REST Framework, MariaDB 11.8 and Docker Compose,
+tested with pytest and checked by ruff and GitHub Actions on every change.
 
 ## Running the service
 
@@ -126,8 +125,15 @@ Prices are in EUR and exchanged as decimal strings (`"1.99"`), so no client pars
 floating point numbers and loses precision. SKUs are accepted in any letter case and stored
 uppercase.
 
-Errors use standard status codes: `400` for invalid input, `404` for missing resources and
-`409` for conflicts, such as a duplicate name or deleting a category that is still in use.
+Errors are JSON with a message per field or a `detail` message, and use standard status codes:
+
+| Status | When |
+|---|---|
+| `400 Bad Request` | Invalid input, e.g. a negative price, a malformed SKU or an unknown category |
+| `404 Not Found` | The resource does not exist or was deleted |
+| `409 Conflict` | A duplicate SKU or category name, or deleting a category that is still in use |
+| `412 Precondition Failed` | The resource was changed by someone else in the meantime (see below) |
+| `428 Precondition Required` | An update or delete without the `If-Match` header |
 
 ### Searching
 
@@ -147,6 +153,12 @@ All parameters are optional and combined with AND. Results are paginated like ev
 every order ends with the product id, so equal titles or prices never swap places between pages.
 Invalid values, a minimum price above the maximum, an unknown category or ordering are answered
 with `400` and a message per parameter.
+
+All text is normalized to Unicode NFC on the way in, both what is stored and what is searched
+for. The same letter can arrive in two forms that look identical, such as `й` as one character
+or as `и` followed by a combining breve (some phones, macOS, text copied from PDFs), and
+MariaDB's `LIKE` treats them as different, so without this a search could silently miss
+products.
 
 Search sits behind a small `ProductSearch` interface (`catalog/search.py`) and the endpoint
 depends only on it. The database implementation is enough for a catalog of tens of thousands
@@ -178,7 +190,9 @@ curl -X PATCH http://localhost:8000/api/v1/categories/1/ \
 A request without `If-Match` is answered with `428 Precondition Required`, and one with an
 outdated version with `412 Precondition Failed`; the client should then fetch the resource
 again and repeat the change. The check is optimistic: no rows are locked, the version is
-compared in the same `UPDATE` statement that writes the change.
+compared in the same `UPDATE` statement that writes the change. Code that saves a model
+directly, such as a script or a future background task, follows the same rule: saving an
+outdated instance raises `StaleObjectError` instead of overwriting a newer change.
 
 Versions protect one row at a time, but one rule spans two tables: an active product or
 subcategory never belongs to a deleted category. Deleting a category and adding something to
@@ -192,3 +206,81 @@ The category tree has the same problem: moving X under Y and Y under X at the sa
 each pass the cycle check and create a loop. Moves are rare, so they simply run one at a time:
 each move locks a single shared row (`CategoryTreeLock`) and repeats the cycle check under the
 lock. Renames and other changes that keep the parent never take this lock.
+
+## Design decisions and assumptions
+
+- **Category tree.** A category has at most one parent; names are unique among siblings,
+  ignoring letter case. Moves that would create a cycle are rejected.
+- **Searching a category includes its subcategories** by default, because products are filed
+  in the deepest categories; `include_subcategories=false` covers the other reading of the
+  requirement.
+- **One search box for names and codes.** `q` matches words in the title and, as a whole, an
+  exact SKU, which is how shoppers and staff search in practice.
+- **Prices** are in EUR, stored as `DECIMAL(10, 2)` and exchanged as strings, never as floats.
+  The API accepts only non-negative amounts with at most two decimal places, and a database
+  constraint rejects negative prices from any other source.
+- **SKUs** contain only letters, digits and single hyphens, are stored uppercase and are unique
+  among products that are not deleted. A duplicate is a `409`, not a server error.
+- **Images** are URLs (e.g. to a CDN); uploading files is out of scope. See *What next*.
+- **Deletion is soft**, and a category in use cannot be deleted, so data is never lost or
+  re-categorized implicitly.
+- **Concurrency** is optimistic for single resources (versions and ETags) and uses short row
+  locks only where a rule spans two tables.
+- **No authentication.** The API is deliberately public; in a real deployment it would sit
+  behind the platform's authentication and permissions.
+- **Scale.** A catalog of tens of thousands of products is comfortably served by MariaDB; the
+  search interface leaves room for a search engine beyond that.
+
+## Project structure
+
+```
+catalog/
+  models.py           Category, Product and the lock that serializes category moves
+  base_models.py      Reusable building blocks: timestamps, versions, soft deletion
+  serializers.py      Validation and JSON representation, search parameters
+  views.py            Endpoints, including the locks for rules that span two tables
+  search.py           ProductSearch interface and its database implementation
+  concurrency.py      ETags, If-Match and conditional updates
+  exceptions.py       409, 412 and 428 errors and the mapping of database errors
+  management/         seed_catalog command with the demo catalog
+  migrations/
+  tests/              Integration tests against MariaDB, including concurrency races
+  tests/unit/         Unit tests that need no database
+config/               Django settings and URL configuration
+docker/               Container start-up script and database initialization
+scripts/smoke_test.py Smoke test of the deployed service
+```
+
+## Known limitations
+
+- **Text search uses `LIKE '%word%'`**, which cannot use an index and scans the products
+  table. That is fast enough for tens of thousands of products, but not for millions.
+- **Bulk updates bypass versions.** `QuerySet.update()` and raw SQL do not change `version`
+  unless they set it explicitly, so a client could overwrite such a change unnoticed.
+- **A product's ETag covers the product only.** Renaming its category changes `category_name`
+  in the response but not the product's version, so the ETag is suitable for `If-Match` but
+  not for HTTP caching with `If-None-Match`.
+- **`If-Match` takes a single ETag**; `*` and lists of ETags are rejected with `412`.
+- **No rate limiting**, although search is the most expensive public endpoint.
+- **Demo images** come from an external placeholder service; if it is down, only the image
+  previews fail.
+
+## What next
+
+- **Image uploads**: a separate `POST /images/` endpoint that validates and stores the file and
+  returns an id, products referencing that id, and resized variants served through a CDN
+  (e.g. `/images/{id}/{width}`), with resizing done in a background task.
+- **A search engine** (Elasticsearch or Algolia) as another `ProductSearch` implementation, fed
+  by a Celery task after every change and using the product version so that updates arriving
+  out of order never overwrite newer data. It would also bring relevance ranking, typo
+  tolerance, Latin transliteration (`mlyako`) and facet counts.
+- **Popularity sorting**, from a score computed periodically from sales data.
+- **Structured logging** of conflicts, failed preconditions and slow searches, and error
+  monitoring such as Sentry.
+- **Authentication and permissions**, rate limiting and a health-check endpoint.
+- **A richer catalog model**: several categories per product and several parents per category,
+  promo prices and periods, units and price per kilogram, brands, stock, taking products off
+  sale without deleting them, and bilingual names.
+- **Incremental sync**: an `updated_since` filter, so indexers and feeds fetch only what
+  changed.
+
