@@ -5,3 +5,73 @@ A service for managing products and categories in an e-commerce system, with a s
 Built with Django, Django REST Framework, MariaDB and Docker Compose.
 
 > Work in progress.
+
+## Running the service
+
+The only requirement is Docker with Compose v2.
+
+```bash
+docker compose up --build
+```
+
+This starts MariaDB, applies the database migrations and serves the API with Gunicorn on
+http://localhost:8000. Stop it with `Ctrl+C`; `docker compose down` removes the containers but
+keeps the data, `docker compose down -v` removes the data as well.
+
+The interactive API documentation (Swagger UI) is available at http://localhost:8000/api/docs/
+and the OpenAPI schema at http://localhost:8000/api/schema/.
+
+> The secret key in `docker-compose.yml` is a placeholder for running the service locally.
+> In production, secrets come from the deployment environment, never from the repository.
+
+## Local development
+
+Requirements: Python 3.14, Docker with Compose v2, and the MySQL/MariaDB client headers needed
+to build `mysqlclient` (on Ubuntu: `sudo apt install pkg-config default-libmysqlclient-dev`).
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env
+```
+
+Start the database and the development server together (`Ctrl+C` stops both):
+
+```bash
+honcho -f Procfile.dev start
+```
+
+Or run them separately, for example to debug the server from an IDE:
+
+```bash
+docker compose up -d db
+python manage.py migrate
+python manage.py runserver
+```
+
+During development MariaDB is exposed on port `3307`, so it does not clash with a database
+server that may already be running on the default port.
+
+Linting and formatting:
+
+```bash
+ruff check .
+ruff format .
+```
+
+## API
+
+All endpoints are under `/api/v1/` and exchange JSON. List endpoints are paginated with
+`?page=` and `?page_size=` (at most 100).
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/v1/categories/` | List categories |
+| `POST` | `/api/v1/categories/` | Create a category |
+| `GET` | `/api/v1/categories/{id}/` | Retrieve a category |
+| `PUT` / `PATCH` | `/api/v1/categories/{id}/` | Update a category |
+| `DELETE` | `/api/v1/categories/{id}/` | Delete a category |
+
+Errors use standard status codes: `400` for invalid input, `404` for missing resources and
+`409` for conflicts, such as a duplicate name or deleting a category that is still in use.
