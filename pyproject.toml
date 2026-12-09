@@ -7,6 +7,8 @@ requires-python = ">=3.14"
 DJANGO_SETTINGS_MODULE = "config.settings"
 python_files = ["test_*.py"]
 addopts = "--strict-markers"
+# A test stuck in an endless loop or waiting on a lock fails instead of hanging CI.
+timeout = 30
 
 [tool.ruff]
 line-length = 100

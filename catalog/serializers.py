@@ -3,6 +3,8 @@ from rest_framework import serializers
 from catalog.exceptions import Conflict
 from catalog.models import Category, Product, sku_validator
 
+CYCLE_MESSAGE = "A category cannot be moved under itself or one of its subcategories."
+
 
 class SkuField(serializers.CharField):
     """Accepts SKUs in any letter case and stores them uppercase.
@@ -25,17 +27,11 @@ class CategorySerializer(serializers.ModelSerializer):
         validators = []
 
     def validate_parent(self, parent):
-        if parent is None or self.instance is None:
-            return parent
-        # Walk up from the new parent: reaching this category means the move
-        # would create a cycle. The tree is shallow, so this is a few queries.
-        ancestor = parent
-        while ancestor is not None:
-            if ancestor.pk == self.instance.pk:
-                raise serializers.ValidationError(
-                    "A category cannot be moved under itself or one of its subcategories."
-                )
-            ancestor = ancestor.parent
+        # A new category has no subcategories, so only a move can create a
+        # cycle. The view repeats this check under a lock, against moves
+        # happening at the same time; this one fails fast.
+        if self.instance is not None and self.instance.would_create_cycle(parent):
+            raise serializers.ValidationError(CYCLE_MESSAGE)
         return parent
 
     def validate(self, attrs):

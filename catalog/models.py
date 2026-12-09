@@ -94,6 +94,46 @@ class Category(TimestampedModel, VersionedModel, SoftDeleteModel):
     def __str__(self) -> str:
         return self.name
 
+    def would_create_cycle(self, new_parent) -> bool:
+        """Whether moving this category under new_parent would make it its own ancestor.
+
+        Walks up by id with fresh queries, so it never trusts related objects
+        cached before a lock was taken. A cycle already present in the data is
+        also reported, instead of looping forever.
+        """
+        seen = set()
+        ancestor_id = new_parent.pk if new_parent is not None else None
+        while ancestor_id is not None:
+            if ancestor_id == self.pk or ancestor_id in seen:
+                return True
+            seen.add(ancestor_id)
+            ancestor_id = (
+                Category.all_objects.filter(pk=ancestor_id)
+                .values_list("parent_id", flat=True)
+                .first()
+            )
+        return False
+
+
+class CategoryTreeLock(models.Model):
+    """A single row that every category move locks, so moves run one at a time.
+
+    Two concurrent moves, X under Y and Y under X, would each pass the cycle
+    check and then change different rows, leaving a cycle. Moves are rare, so
+    making them wait for each other costs nothing, and the cycle check is
+    repeated under this lock. A row lock is released by commit or rollback
+    and works on any database, unlike MariaDB's session-level GET_LOCK().
+    """
+
+    def __str__(self) -> str:
+        return "category tree lock"
+
+    @classmethod
+    def acquire(cls):
+        # The row is created on first use; a concurrent creator waits on the
+        # unique primary key and then locks the existing row.
+        cls.objects.select_for_update().get_or_create(pk=1)
+
 
 class Product(TimestampedModel, VersionedModel, SoftDeleteModel):
     title = models.CharField(max_length=255)

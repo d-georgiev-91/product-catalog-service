@@ -3,8 +3,8 @@ from rest_framework import generics, serializers
 
 from catalog.concurrency import ETagMixin, OptimisticConcurrencyMixin
 from catalog.exceptions import Conflict
-from catalog.models import Category, Product
-from catalog.serializers import CategorySerializer, ProductSerializer
+from catalog.models import Category, CategoryTreeLock, Product
+from catalog.serializers import CYCLE_MESSAGE, CategorySerializer, ProductSerializer
 
 
 def lock_category(pk):
@@ -46,7 +46,14 @@ class CategoryDetailView(OptimisticConcurrencyMixin, generics.RetrieveUpdateDest
     serializer_class = CategorySerializer
 
     def perform_update(self, serializer):
+        category = serializer.instance
+        parent = serializer.validated_data.get("parent", category.parent)
         with transaction.atomic():
+            if parent != category.parent:
+                CategoryTreeLock.acquire()
+                # Another move may have committed since validation.
+                if category.would_create_cycle(parent):
+                    raise serializers.ValidationError({"parent": [CYCLE_MESSAGE]})
             lock_still_active_category(serializer.validated_data.get("parent"), "parent")
             super().perform_update(serializer)
 

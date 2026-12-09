@@ -128,3 +128,8 @@ operations briefly lock the category row (`SELECT ... FOR UPDATE`) and check aft
 lock: one waits for the other and then sees its change, so either the deletion answers `409` or
 the addition answers `400`. The lock covers a single row for a few milliseconds and never
 blocks reads.
+
+The category tree has the same problem: moving X under Y and Y under X at the same moment would
+each pass the cycle check and create a loop. Moves are rare, so they simply run one at a time:
+each move locks a single shared row (`CategoryTreeLock`) and repeats the cycle check under the
+lock. Renames and other changes that keep the parent never take this lock.
