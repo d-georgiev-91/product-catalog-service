@@ -86,9 +86,19 @@ ruff check .
 ruff format .
 ```
 
+A smoke test checks the service as it is deployed: the Docker image, its start-up script,
+production settings and real HTTP requests, from searching the demo catalog to a full
+create–update–delete cycle with ETags. It needs only Python 3:
+
+```bash
+docker compose up -d --build --wait
+python3 scripts/smoke_test.py
+```
+
 Every push to `main` and every pull request runs the same checks on GitHub Actions
 (`.github/workflows/ci.yml`): linting and formatting, a missing-migration check, OpenAPI schema
-validation, the whole test suite against MariaDB 11.8, and a build of the Docker image.
+validation, the whole test suite against MariaDB 11.8, and the smoke test against a freshly
+built and started service.
 
 ## API
 
