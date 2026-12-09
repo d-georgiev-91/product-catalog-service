@@ -252,3 +252,13 @@ def test_category_can_be_deleted_after_its_products(api_client, make_product, ca
     )
 
     assert response.status_code == 204
+
+
+def test_deeply_nested_json_body_is_a_bad_request(api_client, db):
+    response = api_client.post(
+        reverse("product-list"),
+        "[" * 100_000 + "]" * 100_000,
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400

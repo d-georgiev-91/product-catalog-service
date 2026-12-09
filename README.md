@@ -318,6 +318,7 @@ catalog/
   search.py           ProductSearch interface and its database implementation
   concurrency.py      ETags, If-Match and conditional updates
   exceptions.py       409, 412 and 428 errors and the mapping of database errors
+  parsers.py          JSON parser that answers 400, not 500, to absurdly nested bodies
   management/         seed_catalog (demo catalog) and benchmark_search commands
   migrations/
   tests/              Integration tests against MariaDB, including concurrency races
