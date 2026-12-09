@@ -1,0 +1,2 @@
+db: docker compose up db
+web: python manage.py runserver
