@@ -101,8 +101,13 @@ class Product(TimestampedModel, VersionedModel, SoftDeleteModel):
     category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name="products")
 
     class Meta(SoftDeleteModel.Meta):
+        # Price range filters use the first column; sorting by price uses the
+        # whole index, so a page is read in order instead of sorting every
+        # product. "-price" needs its own index because it sorts price and
+        # title in opposite directions.
         indexes = [
-            models.Index(fields=["price"]),
+            models.Index(fields=["price", "title"]),
+            models.Index(fields=["-price", "title"]),
             models.Index(fields=["title"]),
         ]
         constraints = [

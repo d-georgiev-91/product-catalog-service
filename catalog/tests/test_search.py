@@ -62,7 +62,7 @@ def test_every_order_is_total_so_pages_never_overlap(db, ordering):
     # request to the next; ending with the id makes every position unique.
     products = DatabaseProductSearch().search(SearchCriteria(ordering=ordering))
 
-    assert products.query.order_by[-1] == "id"
+    assert products.query.order_by[-1] in ("id", "-id")
 
 
 def test_deleted_products_are_never_found(search, catalog):
@@ -239,6 +239,18 @@ def test_order_by_title_descending(search, catalog):
         "Кисело мляко 2%",
         "Бял хляб",
     ]
+
+
+def test_title_descending_is_the_exact_reverse_of_ascending(search, make_category, make_product):
+    # Equal titles are reversed too, so the title index can simply be read
+    # backwards instead of sorting the whole table.
+    category = make_category()
+    for sku, title in [("A-1", "Milk"), ("A-2", "Bread"), ("A-3", "Milk"), ("A-4", "Yogurt")]:
+        make_product(category, sku=sku, title=title)
+
+    ascending = [p.pk for p in search(ordering=Ordering.TITLE)]
+
+    assert [p.pk for p in search(ordering=Ordering.TITLE_DESC)] == ascending[::-1]
 
 
 def test_order_by_price_ascending(search, catalog):

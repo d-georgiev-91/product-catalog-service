@@ -107,4 +107,4 @@ def test_every_ordering_has_a_total_database_order(ordering):
     # A new Ordering value without a database order would fail at runtime.
     order_by = DatabaseProductSearch.ORDER_BY[ordering]
 
-    assert order_by[-1] == "id"
+    assert order_by[-1] in ("id", "-id")

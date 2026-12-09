@@ -53,9 +53,14 @@ class DatabaseProductSearch(ProductSearch):
     # Every order ends with the id, so it is total: equal titles or prices
     # never swap places between page requests. Equal prices are listed by
     # title, which is what a shopper would expect to see.
+    # Each order matches an index read in one direction, so the first page
+    # is read from the index instead of sorting the whole table: "title" and
+    # "-title" use the title index (which ends with the id) forwards and
+    # backwards; "price" and "-price" have an index each, because equal
+    # prices are listed by title A-Z in both directions.
     ORDER_BY = {
         Ordering.TITLE: ("title", "id"),
-        Ordering.TITLE_DESC: ("-title", "id"),
+        Ordering.TITLE_DESC: ("-title", "-id"),
         Ordering.PRICE: ("price", "title", "id"),
         Ordering.PRICE_DESC: ("-price", "title", "id"),
     }
