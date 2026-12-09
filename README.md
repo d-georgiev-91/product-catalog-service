@@ -15,7 +15,17 @@ docker compose up --build
 ```
 
 This starts MariaDB, applies the database migrations and serves the API with Gunicorn on
-http://localhost:8000. Stop it with `Ctrl+C`; `docker compose down` removes the containers but
+http://localhost:8000. On the very first start it also fills the empty database with a small demo
+catalog (20 categories, 33 products), so search can be tried right away:
+
+```bash
+curl 'http://localhost:8000/api/v1/products/search/?q=кисело+мляко&ordering=price'
+```
+
+The demo data is only added to a database that has never had any data, controlled by
+`SEED_DEMO_DATA` in `docker-compose.yml`; a production deployment does not set it.
+
+Stop the service with `Ctrl+C`; `docker compose down` removes the containers but
 keeps the data, `docker compose down -v` removes the data as well.
 
 The interactive API documentation (Swagger UI) is available at http://localhost:8000/api/docs/
@@ -48,6 +58,12 @@ Or run them separately, for example to debug the server from an IDE:
 docker compose up -d db
 python manage.py migrate
 python manage.py runserver
+```
+
+To load the same demo catalog into the development database (only what is missing is added):
+
+```bash
+python manage.py seed_catalog
 ```
 
 During development MariaDB is exposed on port `3307`, so it does not clash with a database

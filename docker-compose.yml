@@ -28,6 +28,8 @@ services:
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
       DB_HOST: db
       DB_PORT: "3306"
+      # Fills a brand new database with a demo catalog on the first start.
+      SEED_DEMO_DATA: "true"
     ports:
       - "8000:8000"
     depends_on:
