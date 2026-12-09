@@ -1,0 +1,55 @@
+"""Custom serializer fields. No database."""
+
+import unicodedata
+
+import pytest
+from rest_framework.exceptions import ValidationError
+
+from catalog.serializers import NormalizedCharField, SkuField
+
+COMPOSED = "йогурт"
+DECOMPOSED = unicodedata.normalize("NFD", COMPOSED)
+
+
+def test_decomposed_text_becomes_composed():
+    assert NormalizedCharField().to_internal_value(DECOMPOSED) == COMPOSED
+
+
+def test_composed_text_is_unchanged():
+    assert NormalizedCharField().to_internal_value(COMPOSED) == COMPOSED
+
+
+@pytest.mark.parametrize(
+    "decomposed, composed",
+    [("é", "é"), ("ё", "ё"), ("й", "й")],
+    ids=["latin-e-acute", "cyrillic-yo", "cyrillic-short-i"],
+)
+def test_combining_marks_are_merged_into_one_letter(decomposed, composed):
+    assert NormalizedCharField().to_internal_value(decomposed) == composed
+
+
+def test_normalized_text_is_still_trimmed():
+    assert NormalizedCharField().to_internal_value(f"  {DECOMPOSED}  ") == COMPOSED
+
+
+def test_normalization_keeps_length_limits_meaningful():
+    # Validators run on the normalized value: 6 letters, although 7 code
+    # points arrived.
+    field = NormalizedCharField(max_length=6)
+
+    assert field.run_validation(DECOMPOSED) == COMPOSED
+
+
+@pytest.mark.parametrize("value", ["milk-1", "Milk-1", "MILK-1", "  milk-1 "])
+def test_sku_is_uppercased_and_trimmed(value):
+    assert SkuField().to_internal_value(value) == "MILK-1"
+
+
+def test_sku_format_is_checked_after_uppercasing():
+    from catalog.models import sku_validator
+
+    field = SkuField(validators=[sku_validator])
+
+    assert field.run_validation("yog-003") == "YOG-003"
+    with pytest.raises(ValidationError):
+        field.run_validation("yog 003")

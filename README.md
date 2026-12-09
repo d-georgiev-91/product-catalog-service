@@ -79,6 +79,9 @@ docker compose up -d db
 pytest
 ```
 
+The unit tests in `catalog/tests/unit/` need no database (pytest-django would fail them if
+they tried to use one) and run in a fraction of a second: `pytest catalog/tests/unit`.
+
 Linting and formatting:
 
 ```bash
