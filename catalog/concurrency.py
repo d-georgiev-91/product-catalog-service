@@ -6,6 +6,8 @@ send it back in If-Match when they change or delete the resource, and the
 change is applied only if nobody else has changed the resource in between.
 """
 
+import re
+
 from django.db.models import F
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -20,6 +22,10 @@ IF_MATCH = OpenApiParameter(
 )
 
 UNSAFE_METHODS = ("PUT", "PATCH", "DELETE")
+
+# Exactly the ETags we send: one quoted string of ASCII digits. int() alone
+# would also accept "+3", "1_0" or non-Latin digits.
+ETAG_PATTERN = re.compile(r'"([0-9]+)"')
 
 
 def etag(version: int) -> str:
@@ -40,11 +46,11 @@ class OptimisticConcurrencyMixin(ETagMixin):
         header = self.request.headers.get("If-Match")
         if header is None:
             raise PreconditionRequired()
-        try:
-            return int(header.strip().strip('"'))
-        except ValueError:
+        match = ETAG_PATTERN.fullmatch(header.strip())
+        if match is None:
             # A value that is not one of our ETags can never match.
-            raise PreconditionFailed() from None
+            raise PreconditionFailed()
+        return int(match.group(1))
 
     def get_object(self):
         instance = super().get_object()
