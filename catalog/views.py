@@ -1,10 +1,17 @@
 from django.db import transaction
+from drf_spectacular.utils import extend_schema
 from rest_framework import generics, serializers
 
 from catalog.concurrency import ETagMixin, OptimisticConcurrencyMixin
 from catalog.exceptions import Conflict
 from catalog.models import Category, CategoryTreeLock, Product
-from catalog.serializers import CYCLE_MESSAGE, CategorySerializer, ProductSerializer
+from catalog.search import DatabaseProductSearch, ProductSearch
+from catalog.serializers import (
+    CYCLE_MESSAGE,
+    CategorySerializer,
+    ProductSearchParamsSerializer,
+    ProductSerializer,
+)
 
 
 def lock_category(pk):
@@ -92,3 +99,18 @@ class ProductDetailView(OptimisticConcurrencyMixin, generics.RetrieveUpdateDestr
         with transaction.atomic():
             lock_still_active_category(serializer.validated_data.get("category"), "category")
             super().perform_update(serializer)
+
+
+class ProductSearchView(generics.ListAPIView):
+    serializer_class = ProductSerializer
+    # The only dependency on how search works; replaceable by another backend.
+    product_search: ProductSearch = DatabaseProductSearch()
+
+    @extend_schema(parameters=[ProductSearchParamsSerializer])
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
+
+    def get_queryset(self):
+        params = ProductSearchParamsSerializer(data=self.request.query_params)
+        params.is_valid(raise_exception=True)
+        return self.product_search.search(params.to_criteria())

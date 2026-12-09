@@ -1,7 +1,13 @@
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from catalog.exceptions import Conflict
 from catalog.models import Category, Product, sku_validator
+from catalog.search import SearchCriteria
+
+# Each word is one more LIKE condition; real queries are a few words long.
+MAX_SEARCH_WORDS = 10
 
 CYCLE_MESSAGE = "A category cannot be moved under itself or one of its subcategories."
 
@@ -81,3 +87,51 @@ class ProductSerializer(serializers.ModelSerializer):
         if duplicates.exists():
             raise Conflict(f'A product with SKU "{sku}" already exists.')
         return sku
+
+
+class ProductSearchParamsSerializer(serializers.Serializer):
+    """Validates the query string of the search endpoint."""
+
+    q = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=100,
+        help_text="Words that must all appear in the title (any order), or an exact SKU.",
+    )
+    min_price = serializers.DecimalField(
+        max_digits=10, decimal_places=2, min_value=Decimal("0"), required=False
+    )
+    max_price = serializers.DecimalField(
+        max_digits=10, decimal_places=2, min_value=Decimal("0"), required=False
+    )
+    category = serializers.PrimaryKeyRelatedField(queryset=Category.objects.all(), required=False)
+    # The default matters: a boolean missing from a query string would
+    # otherwise count as false, like an unchecked HTML checkbox.
+    include_subcategories = serializers.BooleanField(
+        default=True,
+        help_text="Also match products in subcategories of the category, at any depth.",
+    )
+
+    def validate_q(self, q):
+        if len(q.split()) > MAX_SEARCH_WORDS:
+            raise serializers.ValidationError(f"Use at most {MAX_SEARCH_WORDS} words.")
+        return q
+
+    def validate(self, attrs):
+        min_price, max_price = attrs.get("min_price"), attrs.get("max_price")
+        if min_price is not None and max_price is not None and min_price > max_price:
+            raise serializers.ValidationError(
+                {"max_price": ["Must be greater than or equal to min_price."]}
+            )
+        return attrs
+
+    def to_criteria(self) -> SearchCriteria:
+        data = self.validated_data
+        category = data.get("category")
+        return SearchCriteria(
+            query=data.get("q", ""),
+            min_price=data.get("min_price"),
+            max_price=data.get("max_price"),
+            category_id=category.pk if category is not None else None,
+            include_subcategories=data["include_subcategories"],
+        )

@@ -85,6 +85,7 @@ All endpoints are under `/api/v1/` and exchange JSON. List endpoints are paginat
 | `GET` | `/api/v1/products/{id}/` | Retrieve a product |
 | `PUT` / `PATCH` | `/api/v1/products/{id}/` | Update a product |
 | `DELETE` | `/api/v1/products/{id}/` | Delete a product |
+| `GET` | `/api/v1/products/search/` | Search products |
 
 Prices are in EUR and exchanged as decimal strings (`"1.99"`), so no client parses them as
 floating point numbers and loses precision. SKUs are accepted in any letter case and stored
@@ -92,6 +93,27 @@ uppercase. A product can be taken off sale with `"is_active": false` without del
 
 Errors use standard status codes: `400` for invalid input, `404` for missing resources and
 `409` for conflicts, such as a duplicate name or deleting a category that is still in use.
+
+### Searching
+
+```bash
+curl 'http://localhost:8000/api/v1/products/search/?q=кисело+мляко&category=2&min_price=1&max_price=3'
+```
+
+| Parameter | Meaning |
+|---|---|
+| `q` | Every word must appear in the title, in any order and as part of a word (`мляк` finds `Кисело мляко`), ignoring letter case. The whole query also matches an exact SKU, so one search box finds products by name or by code. |
+| `min_price`, `max_price` | Price range in EUR, both inclusive. |
+| `category` | Products in this category. |
+| `include_subcategories` | `true` by default: also products in its subcategories, at any depth, so searching in "Dairy" finds the yogurts filed under "Dairy > Yogurt". `false` matches only the category itself. |
+
+All parameters are optional and combined with AND. Results are ordered by title and paginated
+like every list. Invalid values, a minimum price above the maximum or an unknown category are
+answered with `400` and a message per parameter.
+
+Search sits behind a small `ProductSearch` interface (`catalog/search.py`) and the endpoint
+depends only on it. The database implementation is enough for a catalog of tens of thousands
+of products; a search engine such as Elasticsearch could replace it without changing the API.
 
 ### Deleting
 

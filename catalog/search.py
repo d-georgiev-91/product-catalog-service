@@ -1,0 +1,90 @@
+"""
+Product search.
+
+The API depends only on ProductSearch, so the database implementation can be
+replaced by a search engine (Elasticsearch, Algolia) without touching the view
+or its tests of the HTTP contract.
+"""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from decimal import Decimal
+
+from django.db import connection
+from django.db.models import Q
+
+from catalog.models import Category, Product
+
+
+@dataclass(frozen=True)
+class SearchCriteria:
+    """What to search for; every criterion is optional and they are combined with AND."""
+
+    query: str = ""
+    min_price: Decimal | None = None
+    max_price: Decimal | None = None
+    category_id: int | None = None
+    include_subcategories: bool = True
+
+
+class ProductSearch(ABC):
+    @abstractmethod
+    def search(self, criteria: SearchCriteria):
+        """Returns the matching products in a stable order.
+
+        The result supports len()/count() and slicing, which is all the
+        paginator needs; a search engine implementation would fetch one page
+        of hits per slice instead of returning a QuerySet.
+        """
+
+
+class DatabaseProductSearch(ProductSearch):
+    def search(self, criteria: SearchCriteria):
+        products = Product.objects.select_related("category")
+
+        if criteria.query:
+            products = products.filter(self._matches_query(criteria.query))
+        if criteria.min_price is not None:
+            products = products.filter(price__gte=criteria.min_price)
+        if criteria.max_price is not None:
+            products = products.filter(price__lte=criteria.max_price)
+        if criteria.category_id is not None:
+            if criteria.include_subcategories:
+                category_ids = self._subtree_ids(criteria.category_id)
+            else:
+                category_ids = [criteria.category_id]
+            products = products.filter(category_id__in=category_ids)
+
+        # The id breaks ties between equal titles, so pages never overlap.
+        return products.order_by("title", "id")
+
+    @staticmethod
+    def _matches_query(query: str) -> Q:
+        # Every word must appear somewhere in the title, in any order, so
+        # "мляко кисело" finds "Кисело мляко 2%". The column collation makes
+        # LIKE case-insensitive, also for Cyrillic. The whole query may also
+        # be a product code, so one search box finds products by name or SKU.
+        in_title = Q()
+        for word in query.split():
+            in_title &= Q(title__icontains=word)
+        return in_title | Q(sku=query.strip().upper())
+
+    @staticmethod
+    def _subtree_ids(category_id: int) -> list[int]:
+        # The category and all its descendants, at any depth, in one query.
+        # UNION (not UNION ALL) drops rows already found, so even a cycle in
+        # broken data ends the recursion instead of running forever.
+        table = connection.ops.quote_name(Category._meta.db_table)
+        sql = f"""
+            WITH RECURSIVE subtree (id) AS (
+                SELECT id FROM {table} WHERE id = %s AND deleted_at IS NULL
+                UNION
+                SELECT child.id FROM {table} AS child
+                JOIN subtree ON child.parent_id = subtree.id
+                WHERE child.deleted_at IS NULL
+            )
+            SELECT id FROM subtree
+        """
+        with connection.cursor() as cursor:
+            cursor.execute(sql, [category_id])
+            return [row[0] for row in cursor.fetchall()]
