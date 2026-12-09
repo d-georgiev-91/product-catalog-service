@@ -99,13 +99,11 @@ class Product(TimestampedModel, VersionedModel, SoftDeleteModel):
     )
     # PROTECT: a category that still has products cannot be removed.
     category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name="products")
-    is_active = models.BooleanField(default=True)
 
     class Meta(SoftDeleteModel.Meta):
         indexes = [
             models.Index(fields=["price"]),
             models.Index(fields=["title"]),
-            models.Index(fields=["is_active"]),
         ]
         constraints = [
             models.UniqueConstraint(fields=["active_sku"], name="unique_active_product_sku"),

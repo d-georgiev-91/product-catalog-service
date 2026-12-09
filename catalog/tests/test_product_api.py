@@ -38,7 +38,6 @@ def test_create_product(api_client, payload, category):
     assert response.data["price"] == "1.99"
     assert response.data["category"] == category.pk
     assert response.data["category_name"] == "Dairy"
-    assert response.data["is_active"] is True
     assert response["ETag"] == '"1"'
 
 
@@ -224,17 +223,6 @@ def test_move_to_another_category(api_client, make_product, make_category, categ
 
     assert response.status_code == 200
     assert response.data["category_name"] == "Organic"
-
-
-def test_deactivated_product_stays_available(api_client, make_product, category):
-    product = make_product(category)
-
-    response = api_client.patch(
-        detail_url(product), {"is_active": False}, format="json", **if_match(product)
-    )
-
-    assert response.status_code == 200
-    assert api_client.get(detail_url(product)).data["is_active"] is False
 
 
 def test_update_requires_if_match(api_client, make_product, category):
