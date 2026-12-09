@@ -1,4 +1,3 @@
-from django.db.models import ProtectedError
 from rest_framework import generics
 
 from catalog.concurrency import ETagMixin, OptimisticConcurrencyMixin
@@ -18,9 +17,11 @@ class CategoryDetailView(OptimisticConcurrencyMixin, generics.RetrieveUpdateDest
     serializer_class = CategorySerializer
 
     def perform_destroy(self, instance):
-        try:
-            super().perform_destroy(instance)
-        except ProtectedError:
+        # Deliberate policy: products and subcategories are never left behind
+        # or moved implicitly. Related managers only count active rows, so
+        # deleted products do not block the category.
+        if instance.children.exists() or instance.products.exists():
             raise Conflict(
                 "The category still has subcategories or products. Move or delete them first."
-            ) from None
+            )
+        super().perform_destroy(instance)

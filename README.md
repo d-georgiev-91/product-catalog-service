@@ -84,6 +84,16 @@ All endpoints are under `/api/v1/` and exchange JSON. List endpoints are paginat
 Errors use standard status codes: `400` for invalid input, `404` for missing resources and
 `409` for conflicts, such as a duplicate name or deleting a category that is still in use.
 
+### Deleting
+
+Deletion is soft: the row is kept with a `deleted_at` timestamp and disappears from the API,
+which answers `404` for it from then on. A deleted product releases its SKU and a deleted
+category its name, so both can be reused.
+
+A category that still has products or subcategories cannot be deleted (`409`); they have to be
+moved or deleted first. This is a deliberate policy: the service never deletes or re-categorizes
+products implicitly, and allowing it would need an agreed rule for what happens to them.
+
 ### Concurrent changes
 
 Every resource has a `version` that changes on each update and is also returned as the `ETag`

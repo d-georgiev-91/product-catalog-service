@@ -72,8 +72,13 @@ class OptimisticConcurrencyMixin(ETagMixin):
         instance.refresh_from_db()
 
     def perform_destroy(self, instance):
-        deleted, _ = (
-            type(instance).objects.filter(pk=instance.pk, version=self.expected_version()).delete()
+        # Deletion is soft: the row is kept and hidden by setting deleted_at,
+        # with the same version check as an update.
+        now = timezone.now()
+        deleted = (
+            type(instance)
+            .objects.filter(pk=instance.pk, version=self.expected_version())
+            .update(deleted_at=now, updated_at=now, version=F("version") + 1)
         )
         if not deleted:
             raise PreconditionFailed()
