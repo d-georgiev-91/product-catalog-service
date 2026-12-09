@@ -80,6 +80,15 @@ All endpoints are under `/api/v1/` and exchange JSON. List endpoints are paginat
 | `GET` | `/api/v1/categories/{id}/` | Retrieve a category |
 | `PUT` / `PATCH` | `/api/v1/categories/{id}/` | Update a category |
 | `DELETE` | `/api/v1/categories/{id}/` | Delete a category |
+| `GET` | `/api/v1/products/` | List products |
+| `POST` | `/api/v1/products/` | Create a product |
+| `GET` | `/api/v1/products/{id}/` | Retrieve a product |
+| `PUT` / `PATCH` | `/api/v1/products/{id}/` | Update a product |
+| `DELETE` | `/api/v1/products/{id}/` | Delete a product |
+
+Prices are in EUR and exchanged as decimal strings (`"1.99"`), so no client parses them as
+floating point numbers and loses precision. SKUs are accepted in any letter case and stored
+uppercase. A product can be taken off sale with `"is_active": false` without deleting it.
 
 Errors use standard status codes: `400` for invalid input, `404` for missing resources and
 `409` for conflicts, such as a duplicate name or deleting a category that is still in use.
