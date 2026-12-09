@@ -27,8 +27,10 @@ IF_MATCH = OpenApiParameter(
 UNSAFE_METHODS = ("PUT", "PATCH", "DELETE")
 
 # Exactly the ETags we send: one quoted string of ASCII digits. int() alone
-# would also accept "+3", "1_0" or non-Latin digits.
-ETAG_PATTERN = re.compile(r'"([0-9]+)"')
+# would also accept "+3", "1_0" or non-Latin digits. Versions are unsigned
+# INTs, so never longer than 10 digits; the bound also keeps int() away from
+# huge inputs, which it refuses with an error past 4,300 digits.
+ETAG_PATTERN = re.compile(r'"([0-9]{1,10})"')
 
 
 def etag(version: int) -> str:

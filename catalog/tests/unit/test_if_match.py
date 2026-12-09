@@ -56,3 +56,14 @@ def test_missing_header_requires_one():
 def test_anything_but_one_of_our_etags_fails_the_precondition(header):
     with pytest.raises(PreconditionFailed):
         expected_version({"If-Match": header})
+
+
+def test_largest_possible_version_is_accepted():
+    # Versions are stored as unsigned INTs.
+    assert expected_version({"If-Match": '"4294967295"'}) == 4294967295
+
+
+@pytest.mark.parametrize("digits", [11, 4301, 100_000])
+def test_longer_versions_than_we_could_send_fail_the_precondition(digits):
+    with pytest.raises(PreconditionFailed):
+        expected_version({"If-Match": '"' + "9" * digits + '"'})
