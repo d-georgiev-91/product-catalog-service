@@ -168,3 +168,19 @@ def test_unexpected_error_is_logged_with_its_traceback(milk, caplog, monkeypatch
     [record] = [r for r in caplog.records if r.name == "django.request"]
     assert record.levelno == logging.ERROR
     assert record.exc_info[0] is ZeroDivisionError
+
+
+def test_request_for_a_foreign_host_is_rejected_without_an_error_log(api_client, db):
+    # caplog sees records of every logger, so we listen where our console
+    # handler does: on the root logger, which the record must never reach.
+    reaching_root = []
+    listener = logging.Handler()
+    listener.emit = reaching_root.append
+    logging.getLogger().addHandler(listener)
+    try:
+        response = api_client.get(reverse("category-list"), HTTP_HOST="evil.example.com")
+    finally:
+        logging.getLogger().removeHandler(listener)
+
+    assert response.status_code == 400
+    assert reaching_root == []

@@ -98,5 +98,9 @@ def logging_config(log_format: str, level: str) -> dict:
             # client errors that matter, so only server errors (with their
             # traceback) are kept.
             "django.request": {"level": "ERROR"},
+            # Requests for a host name we do not serve are answered with 400.
+            # Scanners send them all the time; logged as errors they would
+            # bury the real ones.
+            "django.security.DisallowedHost": {"handlers": [], "propagate": False},
         },
     }

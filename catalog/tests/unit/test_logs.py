@@ -139,6 +139,12 @@ def test_config_sends_django_records_through_our_handler_once():
     assert loggers["django.server"]["propagate"] is False
 
 
+def test_config_drops_requests_for_foreign_host_names():
+    logger = logging_config("json", "INFO")["loggers"]["django.security.DisallowedHost"]
+
+    assert logger == {"handlers": [], "propagate": False}
+
+
 def test_unknown_format_is_a_configuration_error():
     with pytest.raises(ImproperlyConfigured, match="LOG_FORMAT"):
         logging_config("xml", "INFO")
