@@ -1,4 +1,5 @@
-from rest_framework import generics
+from django.db import transaction
+from rest_framework import generics, serializers
 
 from catalog.concurrency import ETagMixin, OptimisticConcurrencyMixin
 from catalog.exceptions import Conflict
@@ -6,25 +7,62 @@ from catalog.models import Category, Product
 from catalog.serializers import CategorySerializer, ProductSerializer
 
 
+def lock_category(pk):
+    """Locks the category row until the surrounding transaction ends.
+
+    Returns None when the category has been deleted in the meantime.
+
+    Versions protect a single row, but "an active product or subcategory never
+    belongs to a deleted category" spans two tables: deleting a category and
+    adding something to it would each check the other's table and then write
+    their own row. Both sides take this lock first, so one of them waits for
+    the other to commit and then sees its change. A locking read always sees
+    the latest committed data.
+    """
+    return Category.objects.select_for_update().filter(pk=pk).first()
+
+
+def lock_still_active_category(category, field):
+    if category is not None and lock_category(category.pk) is None:
+        # The same answer as when the category was already deleted at validation.
+        raise serializers.ValidationError(
+            {field: [f'Invalid pk "{category.pk}" - object does not exist.']}
+        )
+
+
 class CategoryListCreateView(ETagMixin, generics.ListCreateAPIView):
     # Stable ordering, so pagination never skips or repeats rows.
     queryset = Category.objects.order_by("id")
     serializer_class = CategorySerializer
+
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            lock_still_active_category(serializer.validated_data.get("parent"), "parent")
+            super().perform_create(serializer)
 
 
 class CategoryDetailView(OptimisticConcurrencyMixin, generics.RetrieveUpdateDestroyAPIView):
     queryset = Category.objects.all()
     serializer_class = CategorySerializer
 
+    def perform_update(self, serializer):
+        with transaction.atomic():
+            lock_still_active_category(serializer.validated_data.get("parent"), "parent")
+            super().perform_update(serializer)
+
     def perform_destroy(self, instance):
-        # Deliberate policy: products and subcategories are never left behind
-        # or moved implicitly. Related managers only count active rows, so
-        # deleted products do not block the category.
-        if instance.children.exists() or instance.products.exists():
-            raise Conflict(
-                "The category still has subcategories or products. Move or delete them first."
-            )
-        super().perform_destroy(instance)
+        with transaction.atomic():
+            # Locked before the check, so a product or subcategory being added
+            # right now either waits for the deletion or is seen by the check.
+            lock_category(instance.pk)
+            # Deliberate policy: products and subcategories are never left
+            # behind or moved implicitly. Related managers only count active
+            # rows, so deleted products do not block the category.
+            if instance.children.exists() or instance.products.exists():
+                raise Conflict(
+                    "The category still has subcategories or products. Move or delete them first."
+                )
+            super().perform_destroy(instance)
 
 
 class ProductListCreateView(ETagMixin, generics.ListCreateAPIView):
@@ -33,7 +71,17 @@ class ProductListCreateView(ETagMixin, generics.ListCreateAPIView):
     queryset = Product.objects.select_related("category").order_by("id")
     serializer_class = ProductSerializer
 
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            lock_still_active_category(serializer.validated_data["category"], "category")
+            super().perform_create(serializer)
+
 
 class ProductDetailView(OptimisticConcurrencyMixin, generics.RetrieveUpdateDestroyAPIView):
     queryset = Product.objects.select_related("category")
     serializer_class = ProductSerializer
+
+    def perform_update(self, serializer):
+        with transaction.atomic():
+            lock_still_active_category(serializer.validated_data.get("category"), "category")
+            super().perform_update(serializer)

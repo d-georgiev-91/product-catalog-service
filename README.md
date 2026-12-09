@@ -120,3 +120,11 @@ A request without `If-Match` is answered with `428 Precondition Required`, and o
 outdated version with `412 Precondition Failed`; the client should then fetch the resource
 again and repeat the change. The check is optimistic: no rows are locked, the version is
 compared in the same `UPDATE` statement that writes the change.
+
+Versions protect one row at a time, but one rule spans two tables: an active product or
+subcategory never belongs to a deleted category. Deleting a category and adding something to
+it at the same moment could each pass their check and then both write. That's why both
+operations briefly lock the category row (`SELECT ... FOR UPDATE`) and check after taking the
+lock: one waits for the other and then sees its change, so either the deletion answers `409` or
+the addition answers `400`. The lock covers a single row for a few milliseconds and never
+blocks reads.
