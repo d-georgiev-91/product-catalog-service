@@ -5,7 +5,8 @@ import unicodedata
 import pytest
 from rest_framework.exceptions import ValidationError
 
-from catalog.serializers import NormalizedCharField, SkuField
+from catalog.models import Category
+from catalog.serializers import IdField, NormalizedCharField, SkuField
 
 COMPOSED = "йогурт"
 DECOMPOSED = unicodedata.normalize("NFD", COMPOSED)
@@ -53,3 +54,10 @@ def test_sku_format_is_checked_after_uppercasing():
     assert field.run_validation("yog-003") == "YOG-003"
     with pytest.raises(ValidationError):
         field.run_validation("yog 003")
+
+
+@pytest.mark.parametrize("value", [1.9, 1.5, "1.5", True, "1e2x", "", [1], {"id": 1}])
+def test_id_must_be_a_whole_number(value):
+    # Rejected before any database lookup, which this test could not make.
+    with pytest.raises(ValidationError, match="valid integer"):
+        IdField(queryset=Category.objects.all()).to_internal_value(value)

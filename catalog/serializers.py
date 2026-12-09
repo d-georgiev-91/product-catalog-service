@@ -29,6 +29,18 @@ class NormalizedCharField(serializers.CharField):
         return unicodedata.normalize("NFC", super().to_internal_value(data))
 
 
+class IdField(serializers.PrimaryKeyRelatedField):
+    """A reference to another record by id, accepting only whole numbers.
+
+    The lookup alone would turn 1.9 into 1 and silently pick a different
+    record; DRF's IntegerField converts the value first and rejects it.
+    """
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("pk_field", serializers.IntegerField())
+        super().__init__(**kwargs)
+
+
 class CatalogModelSerializer(serializers.ModelSerializer):
     # Every text field of a model, present or future, is normalized.
     serializer_field_mapping = {
@@ -36,6 +48,8 @@ class CatalogModelSerializer(serializers.ModelSerializer):
         models.CharField: NormalizedCharField,
         models.TextField: NormalizedCharField,
     }
+    # Every foreign key, present or future, accepts only whole-number ids.
+    serializer_related_field = IdField
 
 
 class SkuField(serializers.CharField):
@@ -132,7 +146,7 @@ class ProductSearchParamsSerializer(serializers.Serializer):
     max_price = serializers.DecimalField(
         max_digits=10, decimal_places=2, min_value=Decimal("0"), required=False
     )
-    category = serializers.PrimaryKeyRelatedField(queryset=Category.objects.all(), required=False)
+    category = IdField(queryset=Category.objects.all(), required=False)
     # The default matters: a boolean missing from a query string would
     # otherwise count as false, like an unchecked HTML checkbox.
     include_subcategories = serializers.BooleanField(

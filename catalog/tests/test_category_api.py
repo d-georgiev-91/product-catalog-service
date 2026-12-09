@@ -260,3 +260,15 @@ def test_delete_category_with_products_is_a_conflict(api_client, make_category, 
 
     assert response.status_code == 409
     assert Category.objects.filter(pk=category.pk).exists()
+
+
+@pytest.mark.parametrize("parent", [lambda pk: pk + 0.9, lambda pk: True])
+def test_parent_id_must_be_a_whole_number(api_client, make_category, parent):
+    category = make_category("Dairy")
+
+    response = api_client.post(
+        reverse("category-list"), {"name": "Yogurt", "parent": parent(category.pk)}, format="json"
+    )
+
+    assert response.status_code == 400
+    assert "parent" in response.data

@@ -262,3 +262,13 @@ def test_deeply_nested_json_body_is_a_bad_request(api_client, db):
     )
 
     assert response.status_code == 400
+
+
+def test_category_id_must_be_a_whole_number(api_client, make_category):
+    category = make_category("Dairy")
+    payload = {"title": "Milk", "sku": "MILK-1", "price": "1.00", "category": category.pk + 0.9}
+
+    response = api_client.post(reverse("product-list"), payload, format="json")
+
+    assert response.status_code == 400
+    assert "category" in response.data
