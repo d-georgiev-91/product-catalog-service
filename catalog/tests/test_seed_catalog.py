@@ -1,8 +1,10 @@
+import unicodedata
 from io import StringIO
 
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.core.validators import URLValidator
 from django.urls import reverse
 from django.utils import timezone
 
@@ -71,6 +73,11 @@ def test_seeded_products_pass_the_api_validation(db):
             pytest.fail(f"Invalid SKU {product.sku}")
         assert product.price >= 0
         assert product.price == product.price.quantize(product.price.__class__("0.01"))
+        assert product.description
+        URLValidator()(product.image)
+        assert len(product.image) <= Product._meta.get_field("image").max_length
+        for text in (product.title, product.description):
+            assert unicodedata.is_normalized("NFC", text)
 
 
 def test_seeded_catalog_can_be_searched(db, api_client):
