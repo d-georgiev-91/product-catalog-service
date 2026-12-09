@@ -106,10 +106,12 @@ curl 'http://localhost:8000/api/v1/products/search/?q=кисело+мляко&ca
 | `min_price`, `max_price` | Price range in EUR, both inclusive. |
 | `category` | Products in this category. |
 | `include_subcategories` | `true` by default: also products in its subcategories, at any depth, so searching in "Dairy" finds the yogurts filed under "Dairy > Yogurt". `false` matches only the category itself. |
+| `ordering` | `title` (default), `-title`, `price` or `-price`; a minus sign means descending. Products with the same price are listed by title. |
 
-All parameters are optional and combined with AND. Results are ordered by title and paginated
-like every list. Invalid values, a minimum price above the maximum or an unknown category are
-answered with `400` and a message per parameter.
+All parameters are optional and combined with AND. Results are paginated like every list, and
+every order ends with the product id, so equal titles or prices never swap places between pages.
+Invalid values, a minimum price above the maximum, an unknown category or ordering are answered
+with `400` and a message per parameter.
 
 Search sits behind a small `ProductSearch` interface (`catalog/search.py`) and the endpoint
 depends only on it. The database implementation is enough for a catalog of tens of thousands

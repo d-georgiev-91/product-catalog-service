@@ -9,11 +9,21 @@ or its tests of the HTTP contract.
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from decimal import Decimal
+from enum import StrEnum
 
 from django.db import connection
 from django.db.models import Q
 
 from catalog.models import Category, Product
+
+
+class Ordering(StrEnum):
+    """How results are sorted; a minus sign means descending."""
+
+    TITLE = "title"
+    TITLE_DESC = "-title"
+    PRICE = "price"
+    PRICE_DESC = "-price"
 
 
 @dataclass(frozen=True)
@@ -25,6 +35,7 @@ class SearchCriteria:
     max_price: Decimal | None = None
     category_id: int | None = None
     include_subcategories: bool = True
+    ordering: Ordering = Ordering.TITLE
 
 
 class ProductSearch(ABC):
@@ -39,6 +50,16 @@ class ProductSearch(ABC):
 
 
 class DatabaseProductSearch(ProductSearch):
+    # Every order ends with the id, so it is total: equal titles or prices
+    # never swap places between page requests. Equal prices are listed by
+    # title, which is what a shopper would expect to see.
+    ORDER_BY = {
+        Ordering.TITLE: ("title", "id"),
+        Ordering.TITLE_DESC: ("-title", "id"),
+        Ordering.PRICE: ("price", "title", "id"),
+        Ordering.PRICE_DESC: ("-price", "title", "id"),
+    }
+
     def search(self, criteria: SearchCriteria):
         products = Product.objects.select_related("category")
 
@@ -55,8 +76,7 @@ class DatabaseProductSearch(ProductSearch):
                 category_ids = [criteria.category_id]
             products = products.filter(category_id__in=category_ids)
 
-        # The id breaks ties between equal titles, so pages never overlap.
-        return products.order_by("title", "id")
+        return products.order_by(*self.ORDER_BY[criteria.ordering])
 
     @staticmethod
     def _matches_query(query: str) -> Q:

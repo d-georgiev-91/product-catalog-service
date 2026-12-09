@@ -6,7 +6,7 @@ from rest_framework import serializers
 
 from catalog.exceptions import Conflict
 from catalog.models import Category, Product, sku_validator
-from catalog.search import SearchCriteria
+from catalog.search import Ordering, SearchCriteria
 
 # Each word is one more LIKE condition; real queries are a few words long.
 MAX_SEARCH_WORDS = 10
@@ -136,6 +136,12 @@ class ProductSearchParamsSerializer(serializers.Serializer):
         help_text="Also match products in subcategories of the category, at any depth.",
     )
 
+    ordering = serializers.ChoiceField(
+        choices=[ordering.value for ordering in Ordering],
+        default=Ordering.TITLE.value,
+        help_text="Sort order; a minus sign means descending.",
+    )
+
     def validate_q(self, q):
         if len(q.split()) > MAX_SEARCH_WORDS:
             raise serializers.ValidationError(f"Use at most {MAX_SEARCH_WORDS} words.")
@@ -158,4 +164,5 @@ class ProductSearchParamsSerializer(serializers.Serializer):
             max_price=data.get("max_price"),
             category_id=category.pk if category is not None else None,
             include_subcategories=data["include_subcategories"],
+            ordering=Ordering(data["ordering"]),
         )

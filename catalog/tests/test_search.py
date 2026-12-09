@@ -5,7 +5,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from catalog.models import Category, Product
-from catalog.search import DatabaseProductSearch, SearchCriteria
+from catalog.search import DatabaseProductSearch, Ordering, SearchCriteria
 
 SEARCH_URL = reverse("product-search")
 
@@ -56,12 +56,13 @@ def test_products_with_the_same_title_are_ordered_by_id(search, make_category, m
     assert [p.pk for p in search()] == [first.pk, second.pk]
 
 
-def test_order_is_total_so_pages_never_overlap(db):
-    # The database may order equal titles differently from one page request
-    # to the next; the id makes every row's position unique.
-    products = DatabaseProductSearch().search(SearchCriteria())
+@pytest.mark.parametrize("ordering", list(Ordering))
+def test_every_order_is_total_so_pages_never_overlap(db, ordering):
+    # The database may order equal titles or prices differently from one page
+    # request to the next; ending with the id makes every position unique.
+    products = DatabaseProductSearch().search(SearchCriteria(ordering=ordering))
 
-    assert products.query.order_by == ("title", "id")
+    assert products.query.order_by[-1] == "id"
 
 
 def test_deleted_products_are_never_found(search, catalog):
@@ -224,6 +225,64 @@ def test_subcategory_tree_ends_on_a_cycle_in_broken_data(search, catalog):
     assert len(search(category_id=catalog["dairy"].pk)) == 3
 
 
+# Ordering
+
+
+def test_default_order_is_by_title(search, catalog):
+    assert titles(search()) == titles(search(ordering=Ordering.TITLE))
+
+
+def test_order_by_title_descending(search, catalog):
+    assert titles(search(ordering=Ordering.TITLE_DESC)) == [
+        "Прясно мляко 3%",
+        "Козе кисело мляко",
+        "Кисело мляко 2%",
+        "Бял хляб",
+    ]
+
+
+def test_order_by_price_ascending(search, catalog):
+    assert [p.price for p in search(ordering=Ordering.PRICE)] == [
+        Decimal("0.99"),
+        Decimal("1.20"),
+        Decimal("1.99"),
+        Decimal("3.50"),
+    ]
+
+
+def test_order_by_price_descending(search, catalog):
+    assert [p.price for p in search(ordering=Ordering.PRICE_DESC)] == [
+        Decimal("3.50"),
+        Decimal("1.99"),
+        Decimal("1.20"),
+        Decimal("0.99"),
+    ]
+
+
+@pytest.mark.parametrize("ordering", [Ordering.PRICE, Ordering.PRICE_DESC])
+def test_equal_prices_are_ordered_by_title(search, make_category, make_product, ordering):
+    category = make_category()
+    make_product(category, sku="B-1", title="Banana", price=Decimal("1.00"))
+    make_product(category, sku="A-1", title="Apple", price=Decimal("1.00"))
+
+    assert titles(search(ordering=ordering)) == ["Apple", "Banana"]
+
+
+def test_price_order_compares_amounts_not_text(search, make_category, make_product):
+    # As text, "10.00" would sort before "9.00".
+    category = make_category()
+    make_product(category, sku="A-1", title="Ten", price=Decimal("10.00"))
+    make_product(category, sku="A-2", title="Nine", price=Decimal("9.00"))
+
+    assert titles(search(ordering=Ordering.PRICE)) == ["Nine", "Ten"]
+
+
+def test_ordering_applies_to_filtered_results(search, catalog):
+    found = search(query="мляко", ordering=Ordering.PRICE_DESC)
+
+    assert titles(found) == ["Козе кисело мляко", "Прясно мляко 3%", "Кисело мляко 2%"]
+
+
 # Combinations
 
 
@@ -312,6 +371,41 @@ def test_results_are_paginated(api_client, catalog):
     assert second.data["next"] is None
 
 
+@pytest.mark.parametrize("ordering", ["title", "-title", "price", "-price"])
+def test_every_ordering_is_accepted(api_client, catalog, ordering):
+    response = api_client.get(SEARCH_URL, {"ordering": ordering})
+
+    assert response.status_code == 200
+    assert response.data["count"] == 4
+
+
+def test_results_are_ordered_by_title_when_no_ordering_is_given(api_client, catalog):
+    response = api_client.get(SEARCH_URL)
+
+    assert [p["title"] for p in response.data["results"]] == [
+        "Бял хляб",
+        "Кисело мляко 2%",
+        "Козе кисело мляко",
+        "Прясно мляко 3%",
+    ]
+
+
+def test_ordering_is_applied(api_client, catalog):
+    response = api_client.get(SEARCH_URL, {"ordering": "-price"})
+
+    assert [p["price"] for p in response.data["results"]] == ["3.50", "1.99", "1.20", "0.99"]
+
+
+def test_pages_follow_the_chosen_order(api_client, catalog):
+    params = {"ordering": "price", "page_size": 2}
+    first = api_client.get(SEARCH_URL, params)
+    second = api_client.get(SEARCH_URL, {**params, "page": 2})
+
+    prices = [p["price"] for page in (first, second) for p in page.data["results"]]
+    assert prices == ["0.99", "1.20", "1.99", "3.50"]
+    assert "ordering=price" in first.data["next"]
+
+
 def test_unknown_parameters_are_ignored(api_client, catalog):
     response = api_client.get(SEARCH_URL, {"color": "red"})
 
@@ -350,6 +444,9 @@ def test_search_uses_a_fixed_number_of_queries(
         ({"include_subcategories": "maybe"}, "include_subcategories"),
         ({"q": "x" * 101}, "q"),
         ({"q": " ".join(["word"] * 11)}, "q"),
+        ({"ordering": "popularity"}, "ordering"),
+        ({"ordering": "id"}, "ordering"),
+        ({"ordering": "Price"}, "ordering"),
     ],
     ids=[
         "negative-min",
@@ -363,6 +460,9 @@ def test_search_uses_a_fixed_number_of_queries(
         "invalid-boolean",
         "query-too-long",
         "too-many-words",
+        "unknown-ordering",
+        "ordering-by-a-field-not-offered",
+        "ordering-is-case-sensitive",
     ],
 )
 def test_invalid_parameters_are_rejected(api_client, catalog, params, field):
