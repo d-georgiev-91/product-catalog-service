@@ -5,7 +5,7 @@ from django.db import models
 from rest_framework import serializers
 
 from catalog.exceptions import Conflict
-from catalog.models import MAX_CATEGORY_DEPTH, Category, Product, sku_validator
+from catalog.models import MAX_CATEGORY_DEPTH, Category, Product, normalize_sku, sku_validator
 from catalog.search import Ordering, SearchCriteria
 
 # Each word is one more LIKE condition; real queries are a few words long.
@@ -60,7 +60,7 @@ class SkuField(serializers.CharField):
     """
 
     def to_internal_value(self, data):
-        return super().to_internal_value(data).upper()
+        return normalize_sku(super().to_internal_value(data))
 
 
 class CategorySerializer(CatalogModelSerializer):

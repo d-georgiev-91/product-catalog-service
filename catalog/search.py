@@ -14,7 +14,7 @@ from enum import StrEnum
 from django.db import connection
 from django.db.models import Q
 
-from catalog.models import Category, Product
+from catalog.models import Category, Product, normalize_sku
 
 
 class Ordering(StrEnum):
@@ -92,7 +92,7 @@ class DatabaseProductSearch(ProductSearch):
         in_title = Q()
         for word in query.split():
             in_title &= Q(title__icontains=word)
-        return in_title | Q(sku=query.strip().upper())
+        return in_title | Q(sku=normalize_sku(query))
 
     @staticmethod
     def _subtree_ids(category_id: int) -> list[int]:

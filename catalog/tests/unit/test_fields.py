@@ -5,7 +5,7 @@ import unicodedata
 import pytest
 from rest_framework.exceptions import ValidationError
 
-from catalog.models import Category
+from catalog.models import Category, sku_validator
 from catalog.serializers import IdField, NormalizedCharField, SkuField
 
 COMPOSED = "йогурт"
@@ -61,3 +61,11 @@ def test_id_must_be_a_whole_number(value):
     # Rejected before any database lookup, which this test could not make.
     with pytest.raises(ValidationError, match="valid integer"):
         IdField(queryset=Category.objects.all()).to_internal_value(value)
+
+
+@pytest.mark.parametrize("value", ["straße-1", "mılk-1", "ﬁx-1", "ｍｉｌｋ-1"])
+def test_non_ascii_sku_is_rejected_not_rewritten(value):
+    # str.upper() would turn these into STRASSE-1, MILK-1, FIX-1: a different
+    # code than the client sent. Left as they are, the format check fails.
+    with pytest.raises(ValidationError):
+        SkuField(validators=[sku_validator]).run_validation(value)

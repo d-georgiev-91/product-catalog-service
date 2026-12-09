@@ -16,6 +16,17 @@ sku_validator = RegexValidator(
 )
 
 
+def normalize_sku(value: str) -> str:
+    """SKUs are case-insensitive: "milk-1" means "MILK-1".
+
+    Only ASCII is uppercased. str.upper() would also turn "ß" into "SS" or
+    the Turkish "ı" into "I", silently storing a different code than the
+    client sent; left as they are, such SKUs fail the format check instead.
+    """
+    value = value.strip()
+    return value.upper() if value.isascii() else value
+
+
 class Category(TimestampedModel, VersionedModel, SoftDeleteModel):
     name = models.CharField(max_length=100)
     # PROTECT: a category with subcategories cannot be removed from the
