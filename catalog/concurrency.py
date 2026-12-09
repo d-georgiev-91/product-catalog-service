@@ -6,6 +6,7 @@ send it back in If-Match when they change or delete the resource, and the
 change is applied only if nobody else has changed the resource in between.
 """
 
+import logging
 import re
 
 from django.db.models import F
@@ -13,6 +14,8 @@ from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 
 from catalog.exceptions import PreconditionFailed, PreconditionRequired
+
+logger = logging.getLogger(__name__)
 
 IF_MATCH = OpenApiParameter(
     name="If-Match",
@@ -88,6 +91,19 @@ class OptimisticConcurrencyMixin(ETagMixin):
         )
         if not deleted:
             raise PreconditionFailed()
+        # Deletion can't be undone through the API, so we keep a trace of what
+        # was deleted (the row itself stays in the database).
+        logger.info(
+            "Deleted %s %s",
+            type(instance).__name__,
+            instance.pk,
+            extra={
+                "event": "deleted",
+                "model": type(instance).__name__,
+                "id": instance.pk,
+                "label": str(instance),
+            },
+        )
 
     # Documents the header in the API schema; generic views are described
     # through their HTTP method handlers.

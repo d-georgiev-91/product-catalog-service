@@ -11,6 +11,8 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
+from config.logs import logging_config
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # A local .env file is a development convenience; real environment variables win.
@@ -137,6 +139,18 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "catalog.pagination.DefaultPagination",
     "EXCEPTION_HANDLER": "catalog.exceptions.exception_handler",
 }
+
+
+# Logging: JSON lines on stdout in production, readable text in development.
+
+LOGGING = logging_config(
+    log_format=os.environ.get("LOG_FORMAT", "text" if DEBUG else "json"),
+    level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+)
+
+# Searches slower than this are logged as warnings.
+SLOW_SEARCH_MS = int(os.environ.get("SLOW_SEARCH_MS", "500"))
+
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "Product Catalog Service",

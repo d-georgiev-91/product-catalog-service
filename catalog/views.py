@@ -1,3 +1,7 @@
+import logging
+import time
+
+from django.conf import settings
 from django.db import transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, serializers
@@ -12,6 +16,8 @@ from catalog.serializers import (
     ProductSearchParamsSerializer,
     ProductSerializer,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def lock_category(pk):
@@ -109,6 +115,25 @@ class ProductSearchView(generics.ListAPIView):
     @extend_schema(parameters=[ProductSearchParamsSerializer])
     def get(self, request, *args, **kwargs):
         return super().get(request, *args, **kwargs)
+
+    def list(self, request, *args, **kwargs):
+        started = time.perf_counter()
+        response = super().list(request, *args, **kwargs)
+        duration_ms = round((time.perf_counter() - started) * 1000)
+        # The database search uses LIKE '%word%', which can't use an index.
+        # Slow searches are the first sign that it no longer scales.
+        if duration_ms >= settings.SLOW_SEARCH_MS:
+            logger.warning(
+                "Slow search took %d ms",
+                duration_ms,
+                extra={
+                    "event": "slow_search",
+                    "duration_ms": duration_ms,
+                    "params": request.query_params.dict(),
+                    "count": response.data.get("count"),
+                },
+            )
+        return response
 
     def get_queryset(self):
         params = ProductSearchParamsSerializer(data=self.request.query_params)

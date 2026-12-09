@@ -207,6 +207,32 @@ each pass the cycle check and create a loop. Moves are rare, so they simply run 
 each move locks a single shared row (`CategoryTreeLock`) and repeats the cycle check under the
 lock. Renames and other changes that keep the parent never take this lock.
 
+## Logging
+
+Logs go to stdout, where Docker collects them. In production every record is one JSON object
+per line, ready for a log collector; with `DEBUG` on the same records are printed as readable
+text. `LOG_FORMAT` (`json` or `text`) and `LOG_LEVEL` (default `INFO`) override this.
+
+Only events that matter in operation are logged, each with an `event` name and structured
+fields:
+
+| Event | Level | When |
+|---|---|---|
+| `conflict` | INFO | A `409`: duplicate SKU or name, category in use |
+| `constraint_violation` | WARNING | The database rejected a duplicate that validation let through, i.e. two concurrent requests |
+| `precondition_failed` | INFO | A `412`: the client changed an outdated version |
+| `precondition_required` | WARNING | A `428`: a client is not sending `If-Match` |
+| `deleted` | INFO | A product or category was deleted (model, id and name) |
+| `slow_search` | WARNING | A search took longer than `SLOW_SEARCH_MS` (default 500), with its parameters |
+
+```json
+{"time": "2026-12-09T22:58:58.827+00:00", "level": "INFO", "logger": "catalog.concurrency", "message": "Deleted Product 34", "event": "deleted", "model": "Product", "id": 34, "label": "MILK-1 Fresh milk"}
+```
+
+Unexpected errors are logged by Django at `ERROR` with their traceback. Validation errors
+(`400`) and missing resources (`404`) are not logged, as they are the client's ordinary
+mistakes, and request bodies are never logged.
+
 ## Design decisions and assumptions
 
 - **Category tree.** A category has at most one parent; names are unique among siblings,
@@ -246,7 +272,7 @@ catalog/
   migrations/
   tests/              Integration tests against MariaDB, including concurrency races
   tests/unit/         Unit tests that need no database
-config/               Django settings and URL configuration
+config/               Django settings, URL configuration and log formats
 docker/               Container start-up script and database initialization
 scripts/smoke_test.py Smoke test of the deployed service
 ```
@@ -275,8 +301,8 @@ scripts/smoke_test.py Smoke test of the deployed service
   out of order never overwrite newer data. It would also bring relevance ranking, typo
   tolerance, Latin transliteration (`mlyako`) and facet counts.
 - **Popularity sorting**, from a score computed periodically from sales data.
-- **Structured logging** of conflicts, failed preconditions and slow searches, and error
-  monitoring such as Sentry.
+- **Error monitoring** such as Sentry, a request id on every log line to follow one request
+  through the logs, and gunicorn's own messages in the same JSON format.
 - **Authentication and permissions**, rate limiting and a health-check endpoint.
 - **A richer catalog model**: several categories per product and several parents per category,
   promo prices and periods, units and price per kilogram, brands, stock, taking products off
