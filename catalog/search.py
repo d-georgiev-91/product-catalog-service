@@ -96,7 +96,9 @@ class DatabaseProductSearch(ProductSearch):
 
     @staticmethod
     def _subtree_ids(category_id: int) -> list[int]:
-        # The category and all its descendants, at any depth, in one query.
+        # The category and all its descendants in one query. The depth limit
+        # keeps this far below MariaDB's 1000 iterations, past which the
+        # recursion would stop silently and miss the deepest categories.
         # UNION (not UNION ALL) drops rows already found, so even a cycle in
         # broken data ends the recursion instead of running forever.
         table = connection.ops.quote_name(Category._meta.db_table)

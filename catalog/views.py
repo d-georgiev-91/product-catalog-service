@@ -12,6 +12,7 @@ from catalog.models import Category, CategoryTreeLock, Product
 from catalog.search import DatabaseProductSearch, ProductSearch
 from catalog.serializers import (
     CYCLE_MESSAGE,
+    DEPTH_MESSAGE,
     CategorySerializer,
     ProductSearchParamsSerializer,
     ProductSerializer,
@@ -49,8 +50,15 @@ class CategoryListCreateView(ETagMixin, generics.ListCreateAPIView):
     serializer_class = CategorySerializer
 
     def perform_create(self, serializer):
+        parent = serializer.validated_data.get("parent")
         with transaction.atomic():
-            lock_still_active_category(serializer.validated_data.get("parent"), "parent")
+            if parent is not None:
+                # A move committed since validation may have pushed the parent
+                # deeper; changes to the tree shape run one at a time.
+                CategoryTreeLock.acquire()
+                if Category().would_be_too_deep(parent):
+                    raise serializers.ValidationError({"parent": [DEPTH_MESSAGE]})
+            lock_still_active_category(parent, "parent")
             super().perform_create(serializer)
 
 
@@ -67,6 +75,8 @@ class CategoryDetailView(OptimisticConcurrencyMixin, generics.RetrieveUpdateDest
                 # Another move may have committed since validation.
                 if category.would_create_cycle(parent):
                     raise serializers.ValidationError({"parent": [CYCLE_MESSAGE]})
+                if category.would_be_too_deep(parent):
+                    raise serializers.ValidationError({"parent": [DEPTH_MESSAGE]})
             lock_still_active_category(serializer.validated_data.get("parent"), "parent")
             super().perform_update(serializer)
 

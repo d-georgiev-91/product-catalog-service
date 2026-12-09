@@ -5,13 +5,14 @@ from django.db import models
 from rest_framework import serializers
 
 from catalog.exceptions import Conflict
-from catalog.models import Category, Product, sku_validator
+from catalog.models import MAX_CATEGORY_DEPTH, Category, Product, sku_validator
 from catalog.search import Ordering, SearchCriteria
 
 # Each word is one more LIKE condition; real queries are a few words long.
 MAX_SEARCH_WORDS = 10
 
 CYCLE_MESSAGE = "A category cannot be moved under itself or one of its subcategories."
+DEPTH_MESSAGE = f"Categories can be nested at most {MAX_CATEGORY_DEPTH} levels deep."
 
 
 class NormalizedCharField(serializers.CharField):
@@ -59,10 +60,13 @@ class CategorySerializer(CatalogModelSerializer):
 
     def validate_parent(self, parent):
         # A new category has no subcategories, so only a move can create a
-        # cycle. The view repeats this check under a lock, against moves
-        # happening at the same time; this one fails fast.
-        if self.instance is not None and self.instance.would_create_cycle(parent):
+        # cycle. The view repeats both checks under a lock, against changes to
+        # the tree happening at the same time; these fail fast.
+        category = self.instance or Category()
+        if self.instance is not None and category.would_create_cycle(parent):
             raise serializers.ValidationError(CYCLE_MESSAGE)
+        if category.would_be_too_deep(parent):
+            raise serializers.ValidationError(DEPTH_MESSAGE)
         return parent
 
     def validate(self, attrs):

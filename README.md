@@ -203,9 +203,11 @@ the addition answers `400`. The lock covers a single row for a few milliseconds 
 blocks reads.
 
 The category tree has the same problem: moving X under Y and Y under X at the same moment would
-each pass the cycle check and create a loop. Moves are rare, so they simply run one at a time:
-each move locks a single shared row (`CategoryTreeLock`) and repeats the cycle check under the
-lock. Renames and other changes that keep the parent never take this lock.
+each pass the cycle check and create a loop, and a move plus a new subcategory below it could
+each fit the depth limit but exceed it together. Such changes are rare, so they simply run one
+at a time: moves and creates under a parent lock a single shared row (`CategoryTreeLock`) and
+repeat their checks under the lock. Renames and other changes that keep the parent never take
+this lock.
 
 ## Logging
 
@@ -282,7 +284,9 @@ The command refuses to run on a database that has ever held data.
 ## Design decisions and assumptions
 
 - **Category tree.** A category has at most one parent; names are unique among siblings,
-  ignoring letter case. Moves that would create a cycle are rejected.
+  ignoring letter case. Moves that would create a cycle are rejected, and the tree is at most
+  10 levels deep (grocery catalogs use about six). Without a limit, a search below level 1,000
+  would silently miss products, because MariaDB stops recursive queries there.
 - **Searching a category includes its subcategories** by default, because products are filed
   in the deepest categories; `include_subcategories=false` covers the other reading of the
   requirement.

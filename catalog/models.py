@@ -3,6 +3,12 @@ from django.db import models
 
 from catalog.base_models import SoftDeleteModel, TimestampedModel, VersionedModel, active_value
 
+# Real grocery catalogs need about six levels. The limit keeps every walk up
+# or down the tree to a few queries, and far below MariaDB's limit of 1000
+# iterations for recursive queries, beyond which the subtree search would
+# silently miss categories.
+MAX_CATEGORY_DEPTH = 10
+
 sku_validator = RegexValidator(
     regex=r"^[A-Z0-9]+(-[A-Z0-9]+)*$",
     message="SKU may contain only uppercase letters, digits and single hyphens.",
@@ -60,13 +66,46 @@ class Category(TimestampedModel, VersionedModel, SoftDeleteModel):
             )
         return False
 
+    @staticmethod
+    def depth_of(category) -> int:
+        """Levels from the root down to this category; a root is level 1, None is 0.
+
+        Stops counting past the limit, so it stays cheap even on bad data.
+        """
+        depth = 0
+        ancestor_id = category.pk if category is not None else None
+        while ancestor_id is not None and depth <= MAX_CATEGORY_DEPTH:
+            depth += 1
+            ancestor_id = (
+                Category.all_objects.filter(pk=ancestor_id)
+                .values_list("parent_id", flat=True)
+                .first()
+            )
+        return depth
+
+    def height(self) -> int:
+        """Levels in this category's subtree, itself included; a leaf is 1."""
+        if self.pk is None:
+            return 1
+        height, level = 0, [self.pk]
+        while level and height <= MAX_CATEGORY_DEPTH:
+            height += 1
+            level = list(Category.objects.filter(parent_id__in=level).values_list("id", flat=True))
+        return height
+
+    def would_be_too_deep(self, new_parent) -> bool:
+        """Whether placing this category (and its subtree) under new_parent exceeds the limit."""
+        return Category.depth_of(new_parent) + self.height() > MAX_CATEGORY_DEPTH
+
 
 class CategoryTreeLock(models.Model):
-    """A single row that every category move locks, so moves run one at a time.
+    """A single row locked by every change to the shape of the category tree.
 
-    Two concurrent moves, X under Y and Y under X, would each pass the cycle
-    check and then change different rows, leaving a cycle. Moves are rare, so
-    making them wait for each other costs nothing, and the cycle check is
+    Moves and creates under a parent run one at a time. Two concurrent moves,
+    X under Y and Y under X, would each pass the cycle check and then change
+    different rows, leaving a cycle; a move and a create below it would each
+    pass the depth check and together exceed it. Such changes are rare, so
+    making them wait for each other costs nothing, and the checks are
     repeated under this lock. A row lock is released by commit or rollback
     and works on any database, unlike MariaDB's session-level GET_LOCK().
     """
