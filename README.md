@@ -30,7 +30,7 @@ Requirements: Python 3.14, Docker with Compose v2, and the MySQL/MariaDB client 
 to build `mysqlclient` (on Ubuntu: `sudo apt install pkg-config default-libmysqlclient-dev`).
 
 ```bash
-python3 -m vena .venv
+python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 cp .env.example .env
