@@ -53,6 +53,14 @@ python manage.py runserver
 During development MariaDB is exposed on port `3307`, so it does not clash with a database
 server that may already be running on the default port.
 
+Tests run against a real MariaDB test database (created and removed automatically), so the
+database container must be running:
+
+```bash
+docker compose up -d db
+pytest
+```
+
 Linting and formatting:
 
 ```bash
