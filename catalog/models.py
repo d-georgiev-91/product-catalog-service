@@ -1,4 +1,10 @@
+from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models
+
+sku_validator = RegexValidator(
+    regex=r"^[A-Z0-9]+(-[A-Z0-9]+)*$",
+    message="SKU may contain only uppercase letters, digits and single hyphens.",
+)
 
 
 class TimestampedModel(models.Model):
@@ -31,3 +37,35 @@ class Category(TimestampedModel):
 
     def __str__(self) -> str:
         return self.name
+
+
+class Product(TimestampedModel):
+    title = models.CharField(max_length=255)
+    description = models.TextField(blank=True)
+    image = models.URLField(max_length=500, blank=True)
+    sku = models.CharField(max_length=64, unique=True, validators=[sku_validator])
+    # Decimal, never float: prices must be exact. Currency is EUR.
+    price = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(0)],
+    )
+    # PROTECT: a category that still has products cannot be deleted.
+    category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name="products")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["price"]),
+            models.Index(fields=["title"]),
+            models.Index(fields=["is_active"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(price__gte=0),
+                name="product_price_non_negative",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.sku} {self.title}"
