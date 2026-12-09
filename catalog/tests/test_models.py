@@ -1,8 +1,11 @@
+from decimal import Decimal
+
 import pytest
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from catalog.models import Category, CategoryTreeLock, Product
+from catalog.exceptions import exception_handler
+from catalog.models import Category, CategoryTreeLock, Product, StaleObjectError
 
 
 def soft_delete(instance):
@@ -33,6 +36,101 @@ def test_save_with_update_fields_still_stores_the_new_version(make_category):
 
     category.refresh_from_db()
     assert category.version == 2
+
+
+def test_save_is_a_single_conditional_update(make_category, django_assert_num_queries):
+    category = make_category()
+    category.name = "Dairy products"
+
+    with django_assert_num_queries(1) as captured:
+        category.save()
+
+    sql = captured.captured_queries[0]["sql"]
+    assert sql.startswith("UPDATE")
+    assert "`version` = 1" in sql
+
+
+# Like an IntegrityError, a rejected save marks the surrounding transaction
+# for rollback; the savepoint keeps the test's transaction usable afterwards.
+
+
+def test_save_from_a_stale_instance_is_rejected(make_category):
+    first = make_category()
+    second = Category.objects.get(pk=first.pk)  # someone else loads the same row
+    first.name = "Saved first"
+    first.save()
+
+    second.name = "Saved from stale data"
+    with pytest.raises(StaleObjectError), transaction.atomic():
+        second.save()
+
+    stored = Category.objects.get(pk=first.pk)
+    assert stored.name == "Saved first"
+    assert stored.version == 2
+
+
+def test_stale_save_with_update_fields_is_rejected(make_category):
+    first = make_category()
+    second = Category.objects.get(pk=first.pk)
+    first.save()
+
+    second.name = "Saved from stale data"
+    with pytest.raises(StaleObjectError), transaction.atomic():
+        second.save(update_fields=["name"])
+
+    assert Category.objects.get(pk=first.pk).name == "Dairy"
+
+
+def test_stale_save_does_not_create_a_new_row(make_category):
+    first = make_category()
+    second = Category.objects.get(pk=first.pk)
+    first.save()
+
+    with pytest.raises(StaleObjectError), transaction.atomic():
+        second.save()
+
+    assert Category.all_objects.count() == 1
+
+
+def test_rejected_save_can_be_retried_after_reloading(make_category):
+    first = make_category()
+    second = Category.objects.get(pk=first.pk)
+    first.save()
+    with pytest.raises(StaleObjectError), transaction.atomic():
+        second.save()
+
+    assert second.version == 1  # unchanged, still the version it was loaded with
+    second.refresh_from_db()
+    second.name = "Retried"
+    second.save()
+
+    stored = Category.objects.get(pk=first.pk)
+    assert (stored.name, stored.version) == ("Retried", 3)
+
+
+def test_save_of_a_product_from_a_stale_instance_is_rejected(make_category, make_product):
+    first = make_product(make_category())
+    second = Product.objects.get(pk=first.pk)
+    first.save()
+
+    second.price = Decimal("0.01")
+    with pytest.raises(StaleObjectError), transaction.atomic():
+        second.save()
+
+    assert Product.objects.get(pk=first.pk).price == Decimal("1.99")
+
+
+def test_new_object_with_an_explicit_primary_key_is_created(db):
+    category = Category(pk=500, name="Dairy")
+    category.save()
+
+    assert Category.objects.get(pk=500).version == 1
+
+
+def test_stale_save_during_a_request_is_answered_with_412():
+    response = exception_handler(StaleObjectError(), {})
+
+    assert response.status_code == 412
 
 
 def test_database_rejects_negative_price(make_category, make_product):
