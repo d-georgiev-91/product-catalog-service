@@ -233,6 +233,52 @@ Unexpected errors are logged by Django at `ERROR` with their traceback. Validati
 (`400`) and missing resources (`404`) are not logged, as they are the client's ordinary
 mistakes, and request bodies are never logged.
 
+## Performance
+
+Search was measured on a generated catalog of 50,000 products in 1,512 categories (five levels
+deep), through the real endpoint, as the median of 15 requests on a development machine:
+
+| Search | Time | How MariaDB reads the products |
+|---|---|---|
+| A single category | 5 ms | Category index, only its products |
+| Price range (about 1,000 matches) | 10 ms | Price index |
+| No filters, any of the four orderings | 15–17 ms | First page straight from an index; the count reads the table |
+| Category with its subcategories (126 categories) | 28 ms | Recursive query for the subtree, then the category index |
+| `q` with a common word | 38 ms | Every product (`LIKE '%word%'` cannot use an index) |
+| A page in the middle (page 1,250) | 77 ms | `OFFSET` reads and discards the 25,000 rows before it |
+| `q` with two words or a SKU (few matches) | 84–101 ms | Walks the title index hoping to fill a page early |
+
+Every search stays around 100 ms or less, so MariaDB is enough at this size and no full-text
+index or search engine is needed yet. Searches slower than `SLOW_SEARCH_MS` are logged, so the
+moment that changes is visible. What the measurement taught us:
+
+- **Every ordering has a matching index**, so the first page is read from an index instead of
+  sorting the whole table. Price is indexed together with title in both directions, because
+  equal prices are always listed A–Z by title. Before that, sorting by price or by title
+  descending took 50–165 ms.
+- **Statistics matter after bulk imports.** Right after loading the 50,000 products, the
+  optimizer still treated the tables as small and chose a plan ten times slower. MariaDB
+  refreshes the statistics on its own once enough rows change, but after a bulk import
+  `ANALYZE TABLE` should be run straight away.
+- **Rare words are the slowest case.** To return a page sorted by title, MariaDB reads the
+  title index in order until it has found 20 matches; when there are only a few, that means
+  reading most of the table one row at a time. A search engine handles this case better, which
+  is what the `ProductSearch` interface leaves room for.
+
+To reproduce the numbers, run the benchmark on a separate, empty database (the development
+database must be stopped because both use port `3307`):
+
+```bash
+docker compose stop db
+docker compose -p catalog-benchmark up -d --wait db   # a separate, empty database
+python manage.py migrate
+python manage.py benchmark_search                     # --products and --runs to change the size
+docker compose -p catalog-benchmark down -v           # removes it with all its data
+docker compose start db
+```
+
+The command refuses to run on a database that has ever held data.
+
 ## Design decisions and assumptions
 
 - **Category tree.** A category has at most one parent; names are unique among siblings,
@@ -254,8 +300,8 @@ mistakes, and request bodies are never logged.
   locks only where a rule spans two tables.
 - **No authentication.** The API is deliberately public; in a real deployment it would sit
   behind the platform's authentication and permissions.
-- **Scale.** A catalog of tens of thousands of products is comfortably served by MariaDB; the
-  search interface leaves room for a search engine beyond that.
+- **Scale.** A catalog of tens of thousands of products is comfortably served by MariaDB, as
+  measured in *Performance*; the search interface leaves room for a search engine beyond that.
 
 ## Project structure
 
@@ -268,7 +314,7 @@ catalog/
   search.py           ProductSearch interface and its database implementation
   concurrency.py      ETags, If-Match and conditional updates
   exceptions.py       409, 412 and 428 errors and the mapping of database errors
-  management/         seed_catalog command with the demo catalog
+  management/         seed_catalog (demo catalog) and benchmark_search commands
   migrations/
   tests/              Integration tests against MariaDB, including concurrency races
   tests/unit/         Unit tests that need no database
@@ -280,7 +326,10 @@ scripts/smoke_test.py Smoke test of the deployed service
 ## Known limitations
 
 - **Text search uses `LIKE '%word%'`**, which cannot use an index and scans the products
-  table. That is fast enough for tens of thousands of products, but not for millions.
+  table. That is fast enough for tens of thousands of products (under about 100 ms for 50,000),
+  but not for millions.
+- **Deep pages get slower**, because `OFFSET` reads every row before the page. Clients that
+  walk the whole catalog (feeds, exports) would be better served by cursor pagination.
 - **Bulk updates bypass versions.** `QuerySet.update()` and raw SQL do not change `version`
   unless they set it explicitly, so a client could overwrite such a change unnoticed.
 - **A product's ETag covers the product only.** Renaming its category changes `category_name`
