@@ -7,8 +7,8 @@ from catalog.models import Category
 class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
-        fields = ["id", "name", "parent", "created_at", "updated_at"]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        fields = ["id", "name", "parent", "version", "created_at", "updated_at"]
+        read_only_fields = ["id", "version", "created_at", "updated_at"]
         # Uniqueness is checked in validate(): the generated validator would
         # answer with 400 instead of 409 and would miss duplicates at the root.
         validators = []

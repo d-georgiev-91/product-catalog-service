@@ -10,6 +10,20 @@ class Conflict(APIException):
     default_code = "conflict"
 
 
+class PreconditionFailed(APIException):
+    status_code = status.HTTP_412_PRECONDITION_FAILED
+    default_detail = (
+        "The resource was modified by someone else. Fetch the latest version and try again."
+    )
+    default_code = "precondition_failed"
+
+
+class PreconditionRequired(APIException):
+    status_code = status.HTTP_428_PRECONDITION_REQUIRED
+    default_detail = 'The If-Match header is required, e.g. If-Match: "3".'
+    default_code = "precondition_required"
+
+
 def exception_handler(exc, context):
     # Validation checks for duplicates before saving, but two concurrent requests
     # can still both pass them. The database constraint then rejects the second

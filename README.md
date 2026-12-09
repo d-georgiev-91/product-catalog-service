@@ -30,7 +30,7 @@ Requirements: Python 3.14, Docker with Compose v2, and the MySQL/MariaDB client 
 to build `mysqlclient` (on Ubuntu: `sudo apt install pkg-config default-libmysqlclient-dev`).
 
 ```bash
-python3 -m venv .venv
+python3 -m vena .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 cp .env.example .env
@@ -75,3 +75,21 @@ All endpoints are under `/api/v1/` and exchange JSON. List endpoints are paginat
 
 Errors use standard status codes: `400` for invalid input, `404` for missing resources and
 `409` for conflicts, such as a duplicate name or deleting a category that is still in use.
+
+### Concurrent changes
+
+Every resource has a `version` that changes on each update and is also returned as the `ETag`
+response header. Updates and deletes must send it back in the `If-Match` header, so that a
+change made by someone else in the meantime is never silently overwritten:
+
+```bash
+curl -i http://localhost:8000/api/v1/categories/1/            # ETag: "3"
+curl -X PATCH http://localhost:8000/api/v1/categories/1/ \
+     -H 'Content-Type: application/json' -H 'If-Match: "3"' \
+     -d '{"name": "Dairy"}'
+```
+
+A request without `If-Match` is answered with `428 Precondition Required`, and one with an
+outdated version with `412 Precondition Failed`; the client should then fetch the resource
+again and repeat the change. The check is optimistic: no rows are locked, the version is
+compared in the same `UPDATE` statement that writes the change.
