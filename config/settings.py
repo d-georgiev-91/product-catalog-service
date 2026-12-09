@@ -129,6 +129,9 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 # Django REST Framework
 
 REST_FRAMEWORK = {
+    # Authentication is out of scope for now: every endpoint is public on purpose.
+    "DEFAULT_AUTHENTICATION_CLASSES": [],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_PAGINATION_CLASS": "catalog.pagination.DefaultPagination",
