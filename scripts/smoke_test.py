@@ -80,6 +80,12 @@ def main():
         "debug mode is off (no debug page for unknown URLs)",
         missing.status == 404 and "DEBUG = True" not in missing.body,
     )
+    check(
+        "unknown URLs are answered with JSON",
+        missing.headers.get("Content-Type") == "application/json"
+        and json.loads(missing.body) == {"detail": "Not found."},
+        missing.body[:200],
+    )
 
     # Demo data seeded on the first start, found by name and by SKU
     by_sku = search(q="yog-003")

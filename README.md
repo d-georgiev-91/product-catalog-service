@@ -125,7 +125,9 @@ Prices are in EUR and exchanged as decimal strings (`"1.99"`), so no client pars
 floating point numbers and loses precision. SKUs are accepted in any letter case and stored
 uppercase.
 
-Errors are JSON with a message per field or a `detail` message, and use standard status codes:
+Errors are JSON with a message per field or a `detail` message, and use standard status codes.
+This includes errors Django answers outside the API views, such as unknown URLs and
+unexpected server errors, which never reveal internal details:
 
 | Status | When |
 |---|---|
@@ -330,7 +332,7 @@ catalog/
   migrations/
   tests/              Integration tests against MariaDB, including concurrency races
   tests/unit/         Unit tests that need no database
-config/               Django settings, URL configuration and log formats
+config/               Django settings, URL configuration, JSON error pages, log formats
 docker/               Container start-up script and database initialization
 scripts/smoke_test.py Smoke test of the deployed service
 ```
