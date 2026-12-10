@@ -35,6 +35,16 @@ services:
     volumes:
       # Uploaded images outlive the container, like the database.
       - media:/app/media
+    # Healthy once the API serves requests and reaches the database, so
+    # "docker compose up --wait" returns only when the service is ready.
+    healthcheck:
+      test: ["CMD", "python", "docker/healthcheck.py"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      # The first start migrates and seeds before serving.
+      start_period: 120s
+      start_interval: 1s
     depends_on:
       db:
         condition: service_healthy

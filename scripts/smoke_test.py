@@ -102,10 +102,12 @@ def check(description, condition, details=""):
 
 
 def wait_until_ready(timeout=60):
+    # "docker compose up --wait" already waits for the health check; this
+    # also covers a service started without it.
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            if request("GET", f"{API}/categories/").status == 200:
+            if request("GET", f"{BASE_URL}/api/health/").status == 200:
                 return
         except OSError:
             pass  # not accepting connections yet
@@ -119,6 +121,12 @@ def search(**params):
 
 def main():
     wait_until_ready()
+
+    health = request("GET", f"{BASE_URL}/api/health/")
+    check(
+        "health check reports ok",
+        health.status == 200 and json.loads(health.body) == {"status": "ok"},
+    )
 
     # Documentation and production settings
     check("Swagger UI loads", request("GET", f"{BASE_URL}/api/docs/").status == 200)

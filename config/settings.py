@@ -88,6 +88,8 @@ WSGI_APPLICATION = "config.wsgi.application"
 DB_CHARSET = "utf8mb4"
 DB_COLLATION = "utf8mb4_uca1400_as_ci"
 
+DB_CONNECT_TIMEOUT = 3  # seconds
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.mysql",
@@ -96,7 +98,13 @@ DATABASES = {
         "PASSWORD": os.environ.get("DB_PASSWORD", "catalog"),
         "HOST": os.environ.get("DB_HOST", "127.0.0.1"),
         "PORT": os.environ.get("DB_PORT", "3307"),
-        "OPTIONS": {"charset": DB_CHARSET},
+        "OPTIONS": {
+            "charset": DB_CHARSET,
+            # Without it, a request waits on an unreachable database until the
+            # worker is killed (30 s), and every worker ends up stuck. Failing
+            # within seconds answers 500/503 and frees the worker.
+            "connect_timeout": DB_CONNECT_TIMEOUT,
+        },
         "TEST": {"CHARSET": DB_CHARSET, "COLLATION": DB_COLLATION},
     }
 }

@@ -33,6 +33,11 @@ keeps the data, `docker compose down -v` removes the data as well.
 The interactive API documentation (Swagger UI) is available at http://localhost:8000/api/docs/
 and the OpenAPI schema at http://localhost:8000/api/schema/.
 
+`docker compose up -d --wait` returns once the API is ready: Docker asks
+http://localhost:8000/api/health/, which answers `200` only when the service is serving
+requests and reaches the database (`503` otherwise), the same check a load balancer would use
+before sending traffic.
+
 > The secret key in `docker-compose.yml` is a placeholder for running the service locally.
 > In production, secrets come from the deployment environment, never from the repository.
 
@@ -278,6 +283,7 @@ fields:
 | `deleted` | INFO | A product or category was deleted (model, id and name) |
 | `slow_search` | WARNING | A search took longer than `SLOW_SEARCH_MS` (default 500), with its parameters |
 | `image_file_missing` | ERROR | An image exists but its file is gone from storage (lost volume, mismatched restore); the client gets a `404` |
+| `health_check_failed` | WARNING | The health check could not reach the database; the instance reports `503` |
 
 ```json
 {"time": "2026-12-09T22:58:58.827+00:00", "level": "INFO", "logger": "catalog.concurrency", "message": "Deleted Product 34", "event": "deleted", "model": "Product", "id": 34, "label": "MILK-1 Fresh milk"}
@@ -378,8 +384,9 @@ catalog/
   migrations/
   tests/              Integration tests against MariaDB, including concurrency races
   tests/unit/         Unit tests that need no database
-config/               Django settings, URL configuration, JSON error pages, log formats
-docker/               Container start-up script and database initialization
+config/               Django settings, URL configuration, JSON error pages, log formats,
+                      health check
+docker/               Container start-up and health check scripts, database initialization
 scripts/smoke_test.py Smoke test of the deployed service
 ```
 
@@ -412,7 +419,7 @@ scripts/smoke_test.py Smoke test of the deployed service
 - **Popularity sorting**, from a score computed periodically from sales data.
 - **Error monitoring** such as Sentry, a request id on every log line to follow one request
   through the logs, and gunicorn's own messages in the same JSON format.
-- **Authentication and permissions**, rate limiting and a health-check endpoint.
+- **Authentication and permissions** and rate limiting.
 - **A richer catalog model**: several categories per product and several parents per category,
   promo prices and periods, units and price per kilogram, brands, stock, taking products off
   sale without deleting them, and bilingual names.
