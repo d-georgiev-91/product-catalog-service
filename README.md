@@ -15,8 +15,8 @@ The only requirement is Docker with Compose v2.
 docker compose up --build
 ```
 
-This starts MariaDB, applies the database migrations and serves the API with Gunicorn on
-http://localhost:8000. On the very first start it also fills the empty database with a small demo
+This starts MariaDB, applies the database migrations and serves the API with Gunicorn behind
+nginx on http://localhost:8000. On the very first start it also fills the empty database with a small demo
 catalog (20 categories, 33 products, each with a generated image), so search can be tried
 right away:
 
@@ -37,6 +37,13 @@ and the OpenAPI schema at http://localhost:8000/api/schema/.
 http://localhost:8000/api/health/, which answers `200` only when the service is serving
 requests and reaches the database (`503` otherwise), the same check a load balancer would use
 before sending traffic.
+
+nginx takes in every request completely before Gunicorn sees it. Gunicorn's workers handle one
+request at a time, so without it a few clients sending slowly (a bad mobile connection, or on
+purpose) held all of them: three uploads at one byte per second made every other request wait
+29 seconds. Behind nginx, 50 such clients leave other requests at about 15 ms. nginx also drops
+connections that stall for 10 seconds, refuses bodies over 6 MB before reading them, and
+answers its own errors in JSON (`503` with `Retry-After` while the API is down).
 
 > The secret key in `docker-compose.yml` is a placeholder for running the service locally.
 > In production, secrets come from the deployment environment, never from the repository.
@@ -174,7 +181,7 @@ curl -X PATCH http://localhost:8000/api/v1/products/7/ \
 
 Uploads are checked by their content, never by the file name or the `Content-Type` the client
 sends: only JPEG, PNG and WebP are accepted (no SVG, which can carry scripts), at most
-`IMAGE_MAX_BYTES` (5 MB by default; keep it in line with the proxy's body limit) and 25
+`IMAGE_MAX_BYTES` (5 MB by default; raise nginx's `client_max_body_size` with it) and 25
 megapixels, so a small file cannot claim dimensions that would take gigabytes to decode. Larger
 requests are refused with `413` before they are read. Files are stored under a random name, and
 the image's format and dimensions are read from the file itself.
@@ -386,7 +393,8 @@ catalog/
   tests/unit/         Unit tests that need no database
 config/               Django settings, URL configuration, JSON error pages, log formats,
                       health check
-docker/               Container start-up and health check scripts, database initialization
+docker/               Container start-up and health check scripts, database initialization,
+                      nginx configuration
 scripts/smoke_test.py Smoke test of the deployed service
 ```
 

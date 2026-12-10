@@ -30,8 +30,7 @@ services:
       DB_PORT: "3306"
       # Fills a brand new database with a demo catalog on the first start.
       SEED_DEMO_DATA: "true"
-    ports:
-      - "8000:8000"
+    # No published port: clients reach gunicorn only through the proxy.
     volumes:
       # Uploaded images outlive the container, like the database.
       - media:/app/media
@@ -47,6 +46,24 @@ services:
       start_interval: 1s
     depends_on:
       db:
+        condition: service_healthy
+
+  # Takes in whole requests before gunicorn sees them, so slow clients cannot
+  # hold its workers (see docker/nginx/default.conf).
+  proxy:
+    image: nginx:1.30-alpine
+    ports:
+      - "8000:80"
+    volumes:
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/health/"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_interval: 1s
+    depends_on:
+      api:
         condition: service_healthy
 
 volumes:
