@@ -206,4 +206,15 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "CRUD and search for products and categories.",
     "VERSION": "1.0.0",
     "COMPONENT_SPLIT_REQUEST": True,
+    # Operations are grouped (tagged) by the first path segment after this
+    # prefix: categories, products, images. Without it every path shares
+    # /api/v1/ and everything falls into one "v1" group.
+    "SCHEMA_PATH_PREFIX": r"/api/v[0-9]+",
+    "TAGS": [
+        {"name": "categories", "description": "The category tree."},
+        {"name": "products", "description": "Products and product search."},
+        {"name": "images", "description": "Product image uploads."},
+    ],
+    # The schema endpoint is for tools, not something to try out in Swagger UI.
+    "SERVE_INCLUDE_SCHEMA": False,
 }
