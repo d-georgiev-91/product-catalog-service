@@ -4,8 +4,9 @@
 
 A service for managing the products and categories of an e-commerce catalog, with a search API.
 
-Built with Python 3.14, Django 6.1, Django REST Framework, MariaDB 11.8 and Docker Compose,
-tested with pytest and checked by ruff and GitHub Actions on every change.
+Built with Python 3.14, Django 6.1, Django REST Framework and MariaDB 11.8, with Celery and
+RabbitMQ for background tasks and nginx in front, all in Docker Compose; tested with pytest and
+checked by ruff and GitHub Actions on every change.
 
 ## Running the service
 
@@ -84,6 +85,9 @@ python manage.py seed_catalog
 During development MariaDB is exposed on port `3307`, so it does not clash with a database
 server that may already be running on the default port.
 
+The development server needs neither RabbitMQ nor a worker: the API never sends tasks. The
+daily image cleanup can be run directly instead, `python manage.py delete_unused_images`.
+
 Tests run against a real MariaDB test database (created and removed automatically), so the
 database container must be running:
 
@@ -94,6 +98,19 @@ pytest
 
 The unit tests in `catalog/tests/unit/` need no database (pytest-django would fail them if
 they tried to use one) and run in a fraction of a second: `pytest catalog/tests/unit`.
+
+What the tests cover:
+
+- **Search**: `test_search.py` runs every filter, their combinations and edge cases (empty
+  results, Cyrillic, letter case, subcategories on and off, pagination, sorting, wildcards)
+  against MariaDB. Unit tests check the parameter validation (`unit/test_search_params.py`)
+  and the endpoint on its own with a fake search backend (`unit/test_search_view.py`), which
+  shows it works with any implementation of the `ProductSearch` interface.
+- **API**: every endpoint through HTTP, including validation errors, `409` conflicts, ETags and
+  concurrency races.
+- **Security** (`test_security.py`): SQL injection, XSS, mass assignment, disguised file
+  uploads, forged log lines and pickled task messages.
+- **Operations**: logging, the health check, the background cleanup and the proxy's limits.
 
 Linting and formatting:
 
@@ -164,7 +181,9 @@ unexpected server errors, which never reveal internal details:
 | `404 Not Found` | The resource does not exist or was deleted |
 | `409 Conflict` | A duplicate SKU or category name, or deleting a category that is still in use |
 | `412 Precondition Failed` | The resource was changed by someone else in the meantime (see below) |
+| `413 Content Too Large` | An upload over the size limit |
 | `428 Precondition Required` | An update or delete without the `If-Match` header |
+| `503 Service Unavailable` | The API or its database is down; retry after `Retry-After` seconds |
 
 ### Images
 
@@ -401,6 +420,9 @@ The command refuses to run on a database that has ever held data.
   re-categorized implicitly.
 - **Concurrency** is optimistic for single resources (versions and ETags) and uses short row
   locks only where a rule spans two tables.
+- **Background work runs in Celery with RabbitMQ**, kept out of requests: tasks are thin
+  wrappers around plain functions, safe to run twice, and the API keeps working without the
+  broker.
 - **No authentication.** The API is deliberately public; in a real deployment it would sit
   behind the platform's authentication and permissions.
 - **Scale.** A catalog of tens of thousands of products is comfortably served by MariaDB, as
@@ -429,7 +451,8 @@ config/               Django settings, URL configuration, JSON error pages, log 
                       health check, Celery application
 docker/               Container start-up and health check scripts, database initialization,
                       nginx configuration
-scripts/smoke_test.py Smoke test of the deployed service
+scripts/              smoke_test.py (the deployed service) and install-hooks.sh
+.githooks/pre-push    Lint and tests before every push
 ```
 
 ## Known limitations
@@ -446,6 +469,9 @@ scripts/smoke_test.py Smoke test of the deployed service
   not for HTTP caching with `If-None-Match`.
 - **`If-Match` takes a single ETag**; `*` and lists of ETags are rejected with `412`.
 - **No rate limiting**, although search is the most expensive public endpoint.
+- **Migrations run when the API container starts.** That is right for one instance; with
+  several, they would run at the same time, so a deployment would run them once as a separate
+  step before starting the new version.
 
 ## What next
 
@@ -458,7 +484,8 @@ scripts/smoke_test.py Smoke test of the deployed service
   tolerance, Latin transliteration (`mlyako`) and facet counts.
 - **Popularity sorting**, from a score computed periodically from sales data.
 - **Error monitoring** such as Sentry, a request id on every log line to follow one request
-  through the logs, and gunicorn's own messages in the same JSON format.
+  through the logs, gunicorn's own messages in the same JSON format, and an alert when a
+  scheduled task has not run (a stopped scheduler logs nothing).
 - **Authentication and permissions** and rate limiting.
 - **A richer catalog model**: several categories per product and several parents per category,
   promo prices and periods, units and price per kilogram, brands, stock, taking products off
