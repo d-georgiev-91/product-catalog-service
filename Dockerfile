@@ -25,6 +25,8 @@ RUN pip install --no-cache-dir /wheels/* && rm -rf /wheels
 
 WORKDIR /app
 COPY --chown=app:app . .
+# Uploaded images. Created here so a volume mounted on it is writable by app.
+RUN mkdir -p /app/media && chown app:app /app/media
 
 USER app
 

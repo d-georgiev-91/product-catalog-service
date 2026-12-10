@@ -1,3 +1,5 @@
+import uuid
+
 from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models
 from django.db.models.functions import Coalesce
@@ -138,6 +140,36 @@ class CategoryTreeLock(models.Model):
         # The row is created on first use; a concurrent creator waits on the
         # unique primary key and then locks the existing row.
         cls.objects.select_for_update().get_or_create(pk=1)
+
+
+def image_upload_path(image, filename: str) -> str:
+    # The client's file name is ignored: it could contain "../" or clash
+    # with another upload. A random name with the real format's extension.
+    return f"images/{uuid.uuid4().hex}.{image.format.lower()}"
+
+
+class Image(TimestampedModel):
+    """An uploaded product image.
+
+    Images never change: a new picture is a new upload with a new id. That is
+    why they need no version or soft delete, and why their URL can be cached
+    forever. Where the file lives is up to the storage backend (a local folder
+    here; S3 or similar in production, with only a settings change).
+    """
+
+    file = models.FileField(upload_to=image_upload_path)
+    # What the file really is, as read from its content when it was uploaded.
+    format = models.CharField(max_length=10)
+    width = models.PositiveIntegerField()
+    height = models.PositiveIntegerField()
+    size = models.PositiveIntegerField(help_text="In bytes.")
+
+    def __str__(self) -> str:
+        return f"{self.format} {self.width}x{self.height}"
+
+    @property
+    def content_type(self) -> str:
+        return f"image/{self.format.lower()}"
 
 
 class Product(TimestampedModel, VersionedModel, SoftDeleteModel):

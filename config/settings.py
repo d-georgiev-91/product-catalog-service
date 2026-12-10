@@ -127,6 +127,14 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
+# Uploaded files (product images). A local folder by default, a Docker volume
+# in Compose; production would point STORAGES at S3 or similar instead.
+MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", BASE_DIR / "media"))
+
+# Largest accepted image upload. Keep it in line with the body size limit of
+# the proxy in front of the service.
+IMAGE_MAX_BYTES = int(os.environ.get("IMAGE_MAX_BYTES", 5 * 1024 * 1024))
+
 
 # Django REST Framework
 
@@ -162,4 +170,5 @@ SPECTACULAR_SETTINGS = {
     "TITLE": "Product Catalog Service",
     "DESCRIPTION": "CRUD and search for products and categories.",
     "VERSION": "1.0.0",
+    "COMPONENT_SPLIT_REQUEST": True,
 }

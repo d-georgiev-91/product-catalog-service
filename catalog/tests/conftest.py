@@ -6,6 +6,13 @@ from rest_framework.test import APIClient
 from catalog.models import Category, Product
 
 
+@pytest.fixture(autouse=True)
+def media_root(settings, tmp_path):
+    """Uploaded files go to a temporary folder, never into the project."""
+    settings.MEDIA_ROOT = tmp_path / "media"
+    return settings.MEDIA_ROOT
+
+
 @pytest.fixture
 def api_client():
     return APIClient()

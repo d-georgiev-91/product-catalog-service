@@ -2,10 +2,19 @@ import unicodedata
 from decimal import Decimal
 
 from django.db import models
+from django.urls import reverse
 from rest_framework import serializers
 
 from catalog.exceptions import Conflict
-from catalog.models import MAX_CATEGORY_DEPTH, Category, Product, normalize_sku, sku_validator
+from catalog.images import inspect_image
+from catalog.models import (
+    MAX_CATEGORY_DEPTH,
+    Category,
+    Image,
+    Product,
+    normalize_sku,
+    sku_validator,
+)
 from catalog.search import Ordering, SearchCriteria
 
 # Each word is one more LIKE condition; real queries are a few words long.
@@ -61,6 +70,41 @@ class SkuField(serializers.CharField):
 
     def to_internal_value(self, data):
         return normalize_sku(super().to_internal_value(data))
+
+
+def image_url(request, image_id: int) -> str:
+    """Where an image is served. Built from the id alone, so listing products
+    never needs to load their images."""
+    path = reverse("image-file", args=[image_id])
+    return request.build_absolute_uri(path) if request is not None else path
+
+
+class ImageSerializer(serializers.ModelSerializer):
+    file = serializers.FileField(write_only=True)
+    url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Image
+        fields = ["id", "file", "url", "format", "width", "height", "size", "created_at"]
+        read_only_fields = ["id", "format", "width", "height", "size", "created_at"]
+
+    def get_url(self, image) -> str:
+        return image_url(self.context.get("request"), image.pk)
+
+    def validate(self, attrs):
+        file = attrs["file"]
+        try:
+            info = inspect_image(file)
+        except serializers.ValidationError as error:
+            raise serializers.ValidationError({"file": error.detail}) from None
+        # Stored as read from the content, not as the client described it.
+        return {
+            "file": file,
+            "format": info.format,
+            "width": info.width,
+            "height": info.height,
+            "size": file.size,
+        }
 
 
 class CategorySerializer(CatalogModelSerializer):

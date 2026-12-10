@@ -3,17 +3,22 @@ import time
 
 from django.conf import settings
 from django.db import transaction
+from django.http import FileResponse, Http404, JsonResponse
+from django.shortcuts import get_object_or_404
+from django.views.decorators.csrf import csrf_exempt
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, serializers
+from rest_framework.parsers import MultiPartParser
 
 from catalog.concurrency import ETagMixin, OptimisticConcurrencyMixin
-from catalog.exceptions import Conflict
-from catalog.models import Category, CategoryTreeLock, Product
+from catalog.exceptions import Conflict, PayloadTooLarge
+from catalog.models import Category, CategoryTreeLock, Image, Product
 from catalog.search import DatabaseProductSearch, ProductSearch
 from catalog.serializers import (
     CYCLE_MESSAGE,
     DEPTH_MESSAGE,
     CategorySerializer,
+    ImageSerializer,
     ProductSearchParamsSerializer,
     ProductSerializer,
 )
@@ -149,3 +154,51 @@ class ProductSearchView(generics.ListAPIView):
         params = ProductSearchParamsSerializer(data=self.request.query_params)
         params.is_valid(raise_exception=True)
         return self.product_search.search(params.to_criteria())
+
+
+class ImageUploadView(generics.CreateAPIView):
+    queryset = Image.objects.all()
+    serializer_class = ImageSerializer
+    parser_classes = [MultiPartParser]
+
+    def create(self, request, *args, **kwargs):
+        # Refuse an oversized upload before reading it: Django would otherwise
+        # stream the whole body to a temporary file first. A little headroom
+        # for the multipart framing around the file.
+        if int(request.META.get("CONTENT_LENGTH") or 0) > settings.IMAGE_MAX_BYTES + 64 * 1024:
+            raise PayloadTooLarge()
+        return super().create(request, *args, **kwargs)
+
+
+class ImageDetailView(generics.RetrieveAPIView):
+    queryset = Image.objects.all()
+    serializer_class = ImageSerializer
+
+
+# A plain Django view, so it answers in JSON itself where DRF would. It only
+# reads, so Django's CSRF check (meant for cookie-authenticated writes) has
+# nothing to protect and would answer every write with an HTML 403.
+@csrf_exempt
+def image_file(request, pk):
+    """The image itself. In production a CDN would serve these from storage."""
+    if request.method not in ("GET", "HEAD"):
+        response = JsonResponse({"detail": f'Method "{request.method}" not allowed.'}, status=405)
+        response["Allow"] = "GET, HEAD"
+        return response
+    image = get_object_or_404(Image, pk=pk)
+    try:
+        file = image.file.open("rb")
+    except FileNotFoundError:
+        # The database and the stored files disagree (a lost volume, a restore
+        # from different points in time): data loss someone has to look at,
+        # but for the client simply an image that is not there.
+        logger.error(
+            "Image file is missing from storage",
+            extra={"event": "image_file_missing", "image_id": image.pk, "file": image.file.name},
+        )
+        raise Http404 from None
+    response = FileResponse(file, content_type=image.content_type)
+    # An image never changes (a new picture is a new id), so browsers and
+    # CDNs may keep it for a year without asking again.
+    response["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response

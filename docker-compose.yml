@@ -32,9 +32,13 @@ services:
       SEED_DEMO_DATA: "true"
     ports:
       - "8000:8000"
+    volumes:
+      # Uploaded images outlive the container, like the database.
+      - media:/app/media
     depends_on:
       db:
         condition: service_healthy
 
 volumes:
   db-data:
+  media:

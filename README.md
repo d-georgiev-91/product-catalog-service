@@ -115,7 +115,8 @@ built and started service.
 
 ## API
 
-All endpoints are under `/api/v1/` and exchange JSON. List endpoints are paginated with
+All endpoints are under `/api/v1/` and exchange JSON, except image uploads (multipart) and
+image files. List endpoints are paginated with
 `?page=` and `?page_size=` (at most 100).
 
 | Method | Endpoint | Description |
@@ -131,6 +132,9 @@ All endpoints are under `/api/v1/` and exchange JSON. List endpoints are paginat
 | `PUT` / `PATCH` | `/api/v1/products/{id}/` | Update a product |
 | `DELETE` | `/api/v1/products/{id}/` | Delete a product |
 | `GET` | `/api/v1/products/search/` | Search products |
+| `POST` | `/api/v1/images/` | Upload an image (multipart, field `file`) |
+| `GET` | `/api/v1/images/{id}/` | Image details: format, size in pixels and bytes, URL |
+| `GET` | `/api/v1/images/{id}/file/` | The image itself |
 
 Prices are in EUR and exchanged as decimal strings (`"1.99"`), so no client parses them as
 floating point numbers and loses precision. SKUs are accepted in any letter case and stored
@@ -147,6 +151,27 @@ unexpected server errors, which never reveal internal details:
 | `409 Conflict` | A duplicate SKU or category name, or deleting a category that is still in use |
 | `412 Precondition Failed` | The resource was changed by someone else in the meantime (see below) |
 | `428 Precondition Required` | An update or delete without the `If-Match` header |
+
+### Images
+
+An image is uploaded on its own and gets an id:
+
+```bash
+curl -F "file=@yogurt.jpg" http://localhost:8000/api/v1/images/
+# {"id": 12, "url": "http://localhost:8000/api/v1/images/12/file/", "format": "JPEG", ...}
+```
+
+Uploads are checked by their content, never by the file name or the `Content-Type` the client
+sends: only JPEG, PNG and WebP are accepted (no SVG, which can carry scripts), at most
+`IMAGE_MAX_BYTES` (5 MB by default; keep it in line with the proxy's body limit) and 25
+megapixels, so a small file cannot claim dimensions that would take gigabytes to decode. Larger
+requests are refused with `413` before they are read. Files are stored under a random name, and
+the image's format and dimensions are read from the file itself.
+
+Images never change; a new picture is a new upload with a new id. That's why the file is
+served with a one-year `Cache-Control`, so browsers and a CDN can keep it. Files go through
+Django's storage API: a local folder (a Docker volume in Compose) here, S3 or similar in
+production with only a settings change, where a CDN would serve them instead of the service.
 
 ### Searching
 
@@ -246,6 +271,7 @@ fields:
 | `precondition_required` | WARNING | A `428`: a client is not sending `If-Match` |
 | `deleted` | INFO | A product or category was deleted (model, id and name) |
 | `slow_search` | WARNING | A search took longer than `SLOW_SEARCH_MS` (default 500), with its parameters |
+| `image_file_missing` | ERROR | An image exists but its file is gone from storage (lost volume, mismatched restore); the client gets a `404` |
 
 ```json
 {"time": "2026-12-09T22:58:58.827+00:00", "level": "INFO", "logger": "catalog.concurrency", "message": "Deleted Product 34", "event": "deleted", "model": "Product", "id": 34, "label": "MILK-1 Fresh milk"}
@@ -338,6 +364,7 @@ catalog/
   search.py           ProductSearch interface and its database implementation
   concurrency.py      ETags, If-Match and conditional updates
   exceptions.py       409, 412 and 428 errors and the mapping of database errors
+  images.py           What counts as an acceptable image upload
   parsers.py          JSON parser that answers 400, not 500, to absurdly nested bodies
   management/         seed_catalog (demo catalog) and benchmark_search commands
   migrations/
