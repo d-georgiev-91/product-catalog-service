@@ -305,7 +305,9 @@ this lock.
 
 Logs go to stdout, where Docker collects them. In production every record is one JSON object
 per line, ready for a log collector; with `DEBUG` on the same records are printed as readable
-text. `LOG_FORMAT` (`json` or `text`) and `LOG_LEVEL` (default `INFO`) override this.
+text. `LOG_FORMAT` (`json` or `text`) and `LOG_LEVEL` (default `INFO`) override this. In both
+formats a line break inside a logged value (a product title, a URL) is escaped, so data from a
+request can never start a fake log line.
 
 Only events that matter in operation are logged, each with an `event` name and structured
 fields:

@@ -42,13 +42,25 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(entry, ensure_ascii=False, default=str)
 
 
+def single_line(text: str) -> str:
+    """Escapes line breaks, so a value from a request cannot start a fake log line."""
+    return text.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
+
+
 class TextFormatter(logging.Formatter):
     def __init__(self):
         super().__init__("%(asctime)s %(levelname)s %(name)s: %(message)s")
 
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        # The message can contain request data too, e.g. the path in Django's
+        # "Internal Server Error: /path" (where %0A in a URL is a line break).
+        return single_line(super().formatMessage(record))
+
     def format(self, record: logging.LogRecord) -> str:
         line = super().format(record)
-        fields = " ".join(f"{key}={value}" for key, value in extra_fields(record).items())
+        fields = " ".join(
+            f"{key}={single_line(str(value))}" for key, value in extra_fields(record).items()
+        )
         if not fields:
             return line
         # The traceback, if any, stays on the lines after the fields.
