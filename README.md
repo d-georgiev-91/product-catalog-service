@@ -97,6 +97,17 @@ docker compose up -d --build --wait
 python3 scripts/smoke_test.py
 ```
 
+A pre-push hook runs CI's lint and test steps on exactly the commits being pushed, in a
+temporary checkout, so uncommitted changes cannot affect the result, and cancels the push if
+anything fails. Enable it once per clone (it needs the database container running):
+
+```bash
+scripts/install-hooks.sh
+```
+
+It catches everyday mistakes before they reach GitHub; CI stays the final check, in a clean
+environment. `git push --no-verify` skips the hook in an emergency.
+
 Every push to `main` and every pull request runs the same checks on GitHub Actions
 (`.github/workflows/ci.yml`): linting and formatting, a missing-migration check, OpenAPI schema
 validation, the whole test suite against MariaDB 11.8, and the smoke test against a freshly

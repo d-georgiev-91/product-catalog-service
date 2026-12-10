@@ -1,0 +1,64 @@
+#!/bin/sh
+#
+# Runs CI's lint and test steps on exactly the commits being pushed, and
+# cancels the push if any of them fails. Enable once per clone:
+#
+#     scripts/install-hooks.sh
+#
+# The commits are checked out into a temporary worktree, so uncommitted
+# changes in your working folder can neither hide nor cause a failure.
+# Needs the development database (docker compose up -d db) and .venv.
+# CI still has the final word; skip this check in an emergency with
+# git push --no-verify.
+
+set -eu
+
+repo=$(git rev-parse --show-toplevel)
+venv="$repo/.venv/bin"
+no_commit=0000000000000000000000000000000000000000
+
+if [ ! -x "$venv/python" ]; then
+    echo "pre-push: no virtualenv at .venv; see 'Local development' in the README." >&2
+    exit 1
+fi
+
+# Every step ends with "|| exit 1": set -e does not apply inside a command
+# whose result is tested, as check's is below, so a failure would go unseen.
+check() {
+    commit=$1
+    worktree=$(mktemp -d)
+    trap 'git -C "$repo" worktree remove --force "$worktree"' EXIT
+    git -C "$repo" worktree add --detach --quiet "$worktree" "$commit" || exit 1
+    # The same local settings as in the working folder, if any.
+    if [ -f "$repo/.env" ]; then cp "$repo/.env" "$worktree/.env"; fi
+    cd "$worktree" || exit 1
+    export DJANGO_SECRET_KEY="${DJANGO_SECRET_KEY:-pre-push-only-not-a-secret}"
+
+    echo "pre-push: checking $(git log --oneline -1 "$commit")"
+    "$venv/python" manage.py shell -c \
+        "from django.db import connection; connection.ensure_connection()" >/dev/null 2>&1 || {
+        echo "pre-push: no database; start it with: docker compose up -d db" >&2
+        exit 1
+    }
+    "$venv/ruff" check --quiet . || exit 1
+    "$venv/ruff" format --check --quiet . || exit 1
+    "$venv/python" manage.py makemigrations --check --dry-run >/dev/null || exit 1
+    "$venv/python" manage.py spectacular --validate --fail-on-warn \
+        --file "$worktree/schema.yml" || exit 1
+    "$venv/pytest" -q -p no:cacheprovider || exit 1
+}
+
+# Git passes one line per pushed ref: local ref, local commit, remote ref,
+# remote commit. Only the newest commit of each ref is checked, as CI does.
+while read -r local_ref local_commit remote_ref remote_commit; do
+    if [ "$local_commit" = "$no_commit" ]; then
+        continue  # deleting a remote branch: nothing to check
+    fi
+    # A subshell, so each check gets its own worktree and cleanup.
+    if ! (check "$local_commit") </dev/null; then
+        echo "pre-push: checks failed for $local_ref; nothing was pushed." >&2
+        exit 1
+    fi
+done
+
+echo "pre-push: all checks passed."
