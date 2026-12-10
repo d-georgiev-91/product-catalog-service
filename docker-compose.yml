@@ -1,3 +1,12 @@
+# Settings shared by everything that runs the Django code (API, worker, beat).
+x-django-environment: &django-environment
+  DJANGO_DEBUG: "false"
+  DJANGO_SECRET_KEY: change-me-in-production
+  DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+  DB_HOST: db
+  DB_PORT: "3306"
+  CELERY_BROKER_URL: amqp://catalog:catalog@rabbitmq:5672//
+
 services:
   db:
     image: mariadb:11.8
@@ -23,11 +32,7 @@ services:
   api:
     build: .
     environment:
-      DJANGO_DEBUG: "false"
-      DJANGO_SECRET_KEY: change-me-in-production
-      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
-      DB_HOST: db
-      DB_PORT: "3306"
+      <<: *django-environment
       # Fills a brand new database with a demo catalog on the first start.
       SEED_DEMO_DATA: "true"
     # No published port: clients reach gunicorn only through the proxy.
@@ -45,6 +50,66 @@ services:
       start_period: 120s
       start_interval: 1s
     depends_on:
+      db:
+        condition: service_healthy
+
+  # Message broker: the queue between whoever schedules a task and the
+  # worker that runs it. Queued tasks survive a restart (volume).
+  rabbitmq:
+    image: rabbitmq:4.2-alpine
+    # RabbitMQ names its data after the host name, so it must not change.
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: catalog
+      RABBITMQ_DEFAULT_PASS: catalog
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+      start_interval: 2s
+
+  # Runs background tasks (catalog/tasks.py).
+  worker:
+    build: .
+    command: ["celery", "-A", "config", "worker", "--concurrency", "1", "--loglevel", "INFO"]
+    environment:
+      <<: *django-environment
+    # Background processes nobody watches: a passing outage (database, broker)
+    # must not stop them for good.
+    restart: unless-stopped
+    volumes:
+      # Deleting unused images removes their files too.
+      - media:/app/media
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A config inspect ping --destination celery@$$HOSTNAME --timeout 5"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      # Tasks need the database schema the API's start-up migrated.
+      api:
+        condition: service_healthy
+
+  # Sends scheduled tasks to the queue (CELERY_BEAT_SCHEDULE in settings).
+  # Exactly one instance: two would send every scheduled task twice.
+  beat:
+    build: .
+    command: ["celery", "-A", "config", "beat", "--loglevel", "INFO", "--schedule", "/tmp/celerybeat-schedule"]
+    environment:
+      <<: *django-environment
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      # Celery runs Django's system checks on start, which query the database.
       db:
         condition: service_healthy
 
@@ -70,3 +135,4 @@ services:
 volumes:
   db-data:
   media:
+  rabbitmq-data:

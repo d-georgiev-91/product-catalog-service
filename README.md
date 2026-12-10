@@ -16,7 +16,8 @@ docker compose up --build
 ```
 
 This starts MariaDB, applies the database migrations and serves the API with Gunicorn behind
-nginx on http://localhost:8000. On the very first start it also fills the empty database with a small demo
+nginx on http://localhost:8000, along with RabbitMQ and a Celery worker and scheduler for
+background tasks. On the very first start it also fills the empty database with a small demo
 catalog (20 categories, 33 products, each with a generated image), so search can be tried
 right away:
 
@@ -191,6 +192,34 @@ served with a one-year `Cache-Control`, so browsers and a CDN can keep it. Files
 Django's storage API: a local folder (a Docker volume in Compose) here, S3 or similar in
 production with only a settings change, where a CDN would serve them instead of the service.
 
+### Background tasks
+
+An image that is uploaded but never attached to a product, or replaced by another one, would
+otherwise stay in storage forever. Once a day (03:30 UTC) Celery beat queues a task in
+RabbitMQ, and the Celery worker deletes every image that no product uses and that is older than
+`UNUSED_IMAGE_RETENTION_DAYS` (30 by default), so a client always has time to attach an image
+it has just uploaded. The same cleanup runs by hand with:
+
+```bash
+docker compose exec worker python manage.py delete_unused_images --days 30
+```
+
+- **Safe against a product attaching the image at the same moment.** The foreign key from
+  products to images settles who wins. If the product is saved first, the image is in use and
+  the cleanup skips it. If the cleanup deletes it first, saving the product fails: `400` if the
+  image is already gone when the request is checked, `409` if it disappears between the check
+  and the save. No product ever points to a missing image. Images of deleted products are
+  kept too, as their rows still point to them.
+- **Safe to run twice.** Celery acknowledges a task only after it ran, so a task whose worker
+  died is delivered again; a second run finds nothing left to delete.
+- **Row first, file after.** The file is removed only once the deletion is committed. A failed
+  file deletion leaves an unreachable file, never a product image whose file is missing.
+- **One scheduler.** Exactly one `beat` process may run, or every scheduled task is sent twice.
+
+The age counts from the upload, as images do not record when they stopped being used: an old
+image replaced yesterday is deleted at the next run. The API itself never talks to RabbitMQ,
+so it keeps serving if the broker is down; queued tasks survive a broker restart.
+
 ### Searching
 
 ```bash
@@ -291,6 +320,7 @@ fields:
 | `slow_search` | WARNING | A search took longer than `SLOW_SEARCH_MS` (default 500), with its parameters |
 | `image_file_missing` | ERROR | An image exists but its file is gone from storage (lost volume, mismatched restore); the client gets a `404` |
 | `health_check_failed` | WARNING | The health check could not reach the database; the instance reports `503` |
+| `unused_images_deleted` | INFO | The daily cleanup deleted images no product uses (count and ids) |
 
 ```json
 {"time": "2026-12-09T22:58:58.827+00:00", "level": "INFO", "logger": "catalog.concurrency", "message": "Deleted Product 34", "event": "deleted", "model": "Product", "id": 34, "label": "MILK-1 Fresh milk"}
@@ -387,12 +417,14 @@ catalog/
   exceptions.py       409, 412 and 428 errors and the mapping of database errors
   images.py           What counts as an acceptable image upload
   parsers.py          JSON parser that answers 400, not 500, to absurdly nested bodies
-  management/         seed_catalog (demo catalog) and benchmark_search commands
+  image_cleanup.py    Deleting images no product uses
+  tasks.py            Celery tasks (thin wrappers around plain functions)
+  management/         seed_catalog (demo catalog), benchmark_search and delete_unused_images
   migrations/
   tests/              Integration tests against MariaDB, including concurrency races
   tests/unit/         Unit tests that need no database
 config/               Django settings, URL configuration, JSON error pages, log formats,
-                      health check
+                      health check, Celery application
 docker/               Container start-up and health check scripts, database initialization,
                       nginx configuration
 scripts/smoke_test.py Smoke test of the deployed service
@@ -412,8 +444,6 @@ scripts/smoke_test.py Smoke test of the deployed service
   not for HTTP caching with `If-None-Match`.
 - **`If-Match` takes a single ETag**; `*` and lists of ETags are rejected with `412`.
 - **No rate limiting**, although search is the most expensive public endpoint.
-- **Unused images are kept.** An image uploaded but never attached to a product, or no longer
-  used, stays in storage; a periodic cleanup task would remove them after a grace period.
 
 ## What next
 

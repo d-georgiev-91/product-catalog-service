@@ -8,6 +8,7 @@ environment variables, with defaults that match the local Docker Compose setup.
 import os
 from pathlib import Path
 
+from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
@@ -142,6 +143,32 @@ MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", BASE_DIR / "media"))
 # Largest accepted image upload. Keep it in line with the body size limit of
 # the proxy in front of the service.
 IMAGE_MAX_BYTES = int(os.environ.get("IMAGE_MAX_BYTES", 5 * 1024 * 1024))
+
+# Images no product uses are deleted once they are this old (daily task).
+UNUSED_IMAGE_RETENTION_DAYS = int(os.environ.get("UNUSED_IMAGE_RETENTION_DAYS", 30))
+
+
+# Celery (background and scheduled work, see config/celery.py)
+
+CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "amqp://catalog:catalog@127.0.0.1:5672//")
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+# Nothing reads task results, so they are not stored.
+CELERY_TASK_IGNORE_RESULT = True
+# A task is acknowledged after it ran, not when it was received, so one that
+# was running when its worker died is delivered again. Tasks must therefore
+# be safe to run twice. Prefetching one at a time keeps a busy worker from
+# holding tasks that another one could run.
+CELERY_TASK_ACKS_LATE = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+# Log through Django's LOGGING (JSON lines) instead of Celery's own setup.
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_BEAT_SCHEDULE = {
+    "delete-unused-images": {
+        "task": "catalog.delete_unused_images",
+        "schedule": crontab(hour=3, minute=30),  # daily, at a quiet hour
+    },
+}
 
 
 # Django REST Framework
