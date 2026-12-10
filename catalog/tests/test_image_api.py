@@ -35,9 +35,14 @@ def test_upload_returns_the_image_as_read_from_its_content(api_client, db):
 
 
 def test_upload_returns_where_the_image_is_served(uploaded):
-    path = reverse("image-file", args=[uploaded["id"]])
+    # Like any file URL, and unlike the API resources, without a trailing slash.
+    assert uploaded["url"] == f"http://testserver/api/v1/images/{uploaded['id']}/file"
 
-    assert uploaded["url"] == f"http://testserver{path}"
+
+def test_file_url_with_a_trailing_slash_does_not_exist(db, uploaded):
+    response = Client(raise_request_exception=False).get(uploaded["url"] + "/")
+
+    assert response.status_code == 404
 
 
 def test_stored_file_name_never_comes_from_the_client(api_client, db, media_root):

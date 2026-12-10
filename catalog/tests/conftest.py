@@ -1,9 +1,11 @@
 from decimal import Decimal
 
 import pytest
+from django.core.files.base import ContentFile
 from rest_framework.test import APIClient
 
-from catalog.models import Category, Product
+from catalog.models import Category, Image, Product
+from catalog.tests.images import image_bytes
 
 
 @pytest.fixture(autouse=True)
@@ -22,6 +24,21 @@ def api_client():
 def make_category(db):
     def make(name="Dairy", parent=None):
         return Category.objects.create(name=name, parent=parent)
+
+    return make
+
+
+@pytest.fixture
+def make_image(db):
+    def make(image_format="PNG"):
+        content = image_bytes(image_format, size=(4, 3))
+        return Image.objects.create(
+            file=ContentFile(content, name="upload"),
+            format=image_format,
+            width=4,
+            height=3,
+            size=len(content),
+        )
 
     return make
 

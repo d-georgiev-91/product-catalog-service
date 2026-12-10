@@ -3,13 +3,14 @@ from io import StringIO
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.core.files import File
 from django.core.management import call_command
-from django.core.validators import URLValidator
 from django.urls import reverse
 from django.utils import timezone
 
+from catalog.images import inspect_image
 from catalog.management.commands.seed_catalog import CATALOG
-from catalog.models import Category, Product, sku_validator
+from catalog.models import Category, Image, Product, sku_validator
 
 
 def count(tree):
@@ -50,6 +51,8 @@ def test_seeding_twice_creates_nothing_new(db):
     categories, products = count(CATALOG)
     assert Category.objects.count() == categories
     assert Product.objects.count() == products
+    # No images were made for products that already existed.
+    assert Image.objects.count() == products
     assert "Created 0 categories and 0 products." in output
 
 
@@ -74,8 +77,15 @@ def test_seeded_products_pass_the_api_validation(db):
         assert product.price >= 0
         assert product.price == product.price.quantize(product.price.__class__("0.01"))
         assert product.description
-        URLValidator()(product.image)
-        assert len(product.image) <= Product._meta.get_field("image").max_length
+        # A real image that the upload validation would accept, as stored.
+        with product.image.file.open("rb") as stored:
+            info = inspect_image(File(stored))
+        assert (info.format, info.width, info.height) == (
+            product.image.format,
+            product.image.width,
+            product.image.height,
+        )
+        assert product.image.size == product.image.file.size
         for text in (product.title, product.description):
             assert unicodedata.is_normalized("NFC", text)
 

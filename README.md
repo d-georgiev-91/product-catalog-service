@@ -17,7 +17,8 @@ docker compose up --build
 
 This starts MariaDB, applies the database migrations and serves the API with Gunicorn on
 http://localhost:8000. On the very first start it also fills the empty database with a small demo
-catalog (20 categories, 33 products), so search can be tried right away:
+catalog (20 categories, 33 products, each with a generated image), so search can be tried
+right away:
 
 ```bash
 curl 'http://localhost:8000/api/v1/products/search/?q=кисело+мляко&ordering=price'
@@ -134,7 +135,7 @@ image files. List endpoints are paginated with
 | `GET` | `/api/v1/products/search/` | Search products |
 | `POST` | `/api/v1/images/` | Upload an image (multipart, field `file`) |
 | `GET` | `/api/v1/images/{id}/` | Image details: format, size in pixels and bytes, URL |
-| `GET` | `/api/v1/images/{id}/file/` | The image itself |
+| `GET` | `/api/v1/images/{id}/file` | The image itself |
 
 Prices are in EUR and exchanged as decimal strings (`"1.99"`), so no client parses them as
 floating point numbers and loses precision. SKUs are accepted in any letter case and stored
@@ -154,11 +155,16 @@ unexpected server errors, which never reveal internal details:
 
 ### Images
 
-An image is uploaded on its own and gets an id:
+An image is uploaded on its own and gets an id, which products then reference. Product
+responses carry both the id and the image's URL, built from the id:
 
 ```bash
 curl -F "file=@yogurt.jpg" http://localhost:8000/api/v1/images/
-# {"id": 12, "url": "http://localhost:8000/api/v1/images/12/file/", "format": "JPEG", ...}
+# {"id": 12, "url": "http://localhost:8000/api/v1/images/12/file", "format": "JPEG", ...}
+
+curl -X PATCH http://localhost:8000/api/v1/products/7/ \
+     -H 'Content-Type: application/json' -H 'If-Match: "3"' -d '{"image": 12}'
+# {..., "image": 12, "image_url": "http://localhost:8000/api/v1/images/12/file", ...}
 ```
 
 Uploads are checked by their content, never by the file name or the `Content-Type` the client
@@ -343,7 +349,9 @@ The command refuses to run on a database that has ever held data.
   constraint rejects negative prices from any other source.
 - **SKUs** contain only letters, digits and single hyphens, are stored uppercase and are unique
   among products that are not deleted. A duplicate is a `409`, not a server error.
-- **Images** are URLs (e.g. to a CDN); uploading files is out of scope. See *What next*.
+- **Images are uploaded to the service** and products reference them by id, with the URL
+  derived from the id in every response. A client can never point a product at an arbitrary
+  URL, and listing products never needs to load their images.
 - **Deletion is soft**, and a category in use cannot be deleted, so data is never lost or
   re-categorized implicitly.
 - **Concurrency** is optimistic for single resources (versions and ETags) and uses short row
@@ -389,14 +397,14 @@ scripts/smoke_test.py Smoke test of the deployed service
   not for HTTP caching with `If-None-Match`.
 - **`If-Match` takes a single ETag**; `*` and lists of ETags are rejected with `412`.
 - **No rate limiting**, although search is the most expensive public endpoint.
-- **Demo images** come from an external placeholder service; if it is down, only the image
-  previews fail.
+- **Unused images are kept.** An image uploaded but never attached to a product, or no longer
+  used, stays in storage; a periodic cleanup task would remove them after a grace period.
 
 ## What next
 
-- **Image uploads**: a separate `POST /images/` endpoint that validates and stores the file and
-  returns an id, products referencing that id, and resized variants served through a CDN
-  (e.g. `/images/{id}/{width}`), with resizing done in a background task.
+- **Image sizes and a CDN**: resized variants for lists and product pages (e.g.
+  `/images/{id}/{width}`), made by a background task after upload, files in S3 behind a CDN,
+  and metadata such as camera location stripped from uploaded photos.
 - **A search engine** (Elasticsearch or Algolia) as another `ProductSearch` implementation, fed
   by a Celery task after every change and using the product version so that updates arriving
   out of order never overwrite newer data. It would also bring relevance ranking, typo

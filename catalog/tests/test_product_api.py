@@ -19,18 +19,23 @@ def category(make_category):
 
 
 @pytest.fixture
-def payload(category):
+def image(make_image):
+    return make_image()
+
+
+@pytest.fixture
+def payload(category, image):
     return {
         "title": "Прясно мляко 3%",
         "description": "Fresh milk, 1 l",
-        "image": "https://cdn.example.com/milk.jpg",
+        "image": image.pk,
         "sku": "MILK-1",
         "price": "1.99",
         "category": category.pk,
     }
 
 
-def test_create_product(api_client, payload, category):
+def test_create_product(api_client, payload, category, image):
     response = api_client.post(LIST_URL, payload, format="json")
 
     assert response.status_code == 201
@@ -38,6 +43,10 @@ def test_create_product(api_client, payload, category):
     assert response.data["price"] == "1.99"
     assert response.data["category"] == category.pk
     assert response.data["category_name"] == "Dairy"
+    assert response.data["image"] == image.pk
+    assert response.data["image_url"] == (
+        "http://testserver" + reverse("image-file", args=[image.pk])
+    )
     assert response["ETag"] == '"1"'
 
 
@@ -47,6 +56,31 @@ def test_description_and_image_are_optional(api_client, payload):
     response = api_client.post(LIST_URL, payload, format="json")
 
     assert response.status_code == 201
+    assert response.data["image"] is None
+    assert response.data["image_url"] is None
+
+
+def test_image_can_be_changed_and_removed(api_client, make_product, category, make_image):
+    product = make_product(category)
+    new_image = make_image("JPEG")
+
+    changed = api_client.patch(
+        detail_url(product), {"image": new_image.pk}, format="json", **if_match(product)
+    )
+    removed = api_client.patch(
+        detail_url(product), {"image": None}, format="json", HTTP_IF_MATCH=changed["ETag"]
+    )
+
+    assert changed.data["image"] == new_image.pk
+    assert changed["ETag"] == '"2"'
+    assert (removed.data["image"], removed.data["image_url"]) == (None, None)
+
+
+def test_one_image_can_be_shared_by_several_products(api_client, payload, image):
+    first = api_client.post(LIST_URL, payload, format="json")
+    second = api_client.post(LIST_URL, {**payload, "sku": "MILK-2"}, format="json")
+
+    assert first.data["image_url"] == second.data["image_url"]
 
 
 @pytest.mark.parametrize("field", ["title", "sku", "price", "category"])
@@ -142,8 +176,11 @@ def test_deleted_category_is_rejected(api_client, payload, category):
     assert "category" in response.data
 
 
-def test_invalid_image_url_is_rejected(api_client, payload):
-    payload["image"] = "not a url"
+@pytest.mark.parametrize(
+    "value", [999999, "https://cdn.example.com/milk.jpg", 1.5], ids=["unknown", "url", "fraction"]
+)
+def test_image_must_be_the_id_of_an_uploaded_image(api_client, payload, value):
+    payload["image"] = value
 
     response = api_client.post(LIST_URL, payload, format="json")
 
@@ -152,17 +189,21 @@ def test_invalid_image_url_is_rejected(api_client, payload):
 
 
 def test_list_loads_categories_without_extra_queries(
-    api_client, make_product, category, django_assert_num_queries
+    api_client, make_product, make_image, category, django_assert_num_queries
 ):
     for i in range(5):
-        make_product(category, sku=f"SKU-{i}")
+        product = make_product(category, sku=f"SKU-{i}")
+        product.image = make_image()
+        product.save()
 
     # One query to count the products, one to load the page with categories.
+    # Image URLs are built from the image ids, so images are never loaded.
     with django_assert_num_queries(2):
         response = api_client.get(LIST_URL)
 
     assert response.data["count"] == 5
     assert {p["category_name"] for p in response.data["results"]} == {"Dairy"}
+    assert all(p["image_url"] for p in response.data["results"])
 
 
 def test_retrieve_product(api_client, make_product, category):

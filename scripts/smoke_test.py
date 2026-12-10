@@ -12,16 +12,64 @@ so it runs anywhere Python 3 is installed. Exits with 1 on the first failure.
 
 import json
 import os
+import struct
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
+import zlib
 
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:8000").rstrip("/")
 API = f"{BASE_URL}/api/v1"
 # Unique per run, so the test can be repeated against the same database.
 RUN = str(int(time.time()))
+
+
+def tiny_png() -> bytes:
+    """A valid 1x1 PNG, built by hand because only the standard library is used."""
+
+    def chunk(kind, data):
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)  # 1x1, 8-bit RGB
+    pixels = zlib.compress(b"\x00\x2e\x7d\x32")  # one row: filter byte + one green pixel
+    return (
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+    )
+
+
+def upload(url, field, filename, content):
+    """POST one file as multipart/form-data, as a browser form would."""
+    boundary = uuid.uuid4().hex
+    body = (
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode()
+        + content
+        + f"\r\n--{boundary}--\r\n".encode()
+    )
+    headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+    req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as res:
+            return Response(res.status, res.headers, res.read().decode())
+    except urllib.error.HTTPError as error:
+        return Response(error.code, error.headers, error.read().decode())
+
+
+def download(url):
+    """Status, headers and raw bytes; images are not text."""
+    try:
+        with urllib.request.urlopen(url, timeout=10) as res:
+            return res.status, res.headers, res.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers, error.read()
 
 
 class Response:
@@ -94,6 +142,12 @@ def main():
         by_sku.status == 200 and by_sku.json()["results"][0]["sku"] == "YOG-003",
         by_sku.body[:200],
     )
+    status, headers, _ = download(by_sku.json()["results"][0]["image_url"])
+    check(
+        "demo product images are served",
+        status == 200 and headers.get("Content-Type") == "image/png",
+        f"{status} {headers.get('Content-Type')}",
+    )
     by_words = search(q="мляко кисело", ordering="price")
     prices = [float(p["price"]) for p in by_words.json()["results"]]
     check(
@@ -101,6 +155,15 @@ def main():
         by_words.status == 200 and prices and prices == sorted(prices),
         by_words.body[:200],
     )
+
+    # Image upload: checked by content, not by name
+    rejected = upload(f"{API}/images/", "file", "photo.png", b"not an image")
+    check("a file that is not an image is rejected (400)", rejected.status == 400, rejected.body)
+    png = tiny_png()
+    uploaded = upload(f"{API}/images/", "file", "../../photo.jpg", png)
+    check("upload an image", uploaded.status == 201, uploaded.body)
+    image = uploaded.json()
+    check("image format is read from the content", image["format"] == "PNG", uploaded.body)
 
     # Full lifecycle with optimistic concurrency
     category = request("POST", f"{API}/categories/", {"name": f"Smoke test {RUN}"})
@@ -115,10 +178,17 @@ def main():
             "sku": f"smoke-{RUN}",
             "price": "1.50",
             "category": category_id,
+            "image": image["id"],
         },
     )
     check("create a product", created.status == 201, created.body)
     product = created.json()
+    status, headers, content = download(product["image_url"])
+    check(
+        "the product's image is served as uploaded",
+        status == 200 and content == png and "immutable" in headers.get("Cache-Control", ""),
+        f"{status} {headers.get('Cache-Control')}",
+    )
     product_url = f"{API}/products/{product['id']}/"
     check("SKU is stored uppercase", product["sku"] == f"SMOKE-{RUN}")
     check("created product has ETag 1", created.headers.get("ETag") == '"1"')

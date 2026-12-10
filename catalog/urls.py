@@ -10,5 +10,5 @@ urlpatterns = [
     path("products/<int:pk>/", views.ProductDetailView.as_view(), name="product-detail"),
     path("images/", views.ImageUploadView.as_view(), name="image-upload"),
     path("images/<int:pk>/", views.ImageDetailView.as_view(), name="image-detail"),
-    path("images/<int:pk>/file/", views.image_file, name="image-file"),
+    path("images/<int:pk>/file", views.image_file, name="image-file"),
 ]

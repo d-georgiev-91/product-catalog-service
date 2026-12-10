@@ -146,6 +146,8 @@ class ProductSerializer(CatalogModelSerializer):
     sku = SkuField(max_length=64, validators=[sku_validator])
     # Saves clients a request per product when they display the category.
     category_name = serializers.CharField(source="category.name", read_only=True)
+    # Clients send the image id; responses also give its URL.
+    image_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
@@ -154,6 +156,7 @@ class ProductSerializer(CatalogModelSerializer):
             "title",
             "description",
             "image",
+            "image_url",
             "sku",
             "price",
             "category",
@@ -165,6 +168,12 @@ class ProductSerializer(CatalogModelSerializer):
         read_only_fields = ["id", "version", "created_at", "updated_at"]
         # SKU uniqueness is checked in validate_sku() to answer with 409.
         validators = []
+
+    def get_image_url(self, product) -> str | None:
+        # From image_id: listing products never loads their images.
+        if product.image_id is None:
+            return None
+        return image_url(self.context.get("request"), product.image_id)
 
     def validate_sku(self, sku):
         duplicates = Product.objects.filter(sku=sku)

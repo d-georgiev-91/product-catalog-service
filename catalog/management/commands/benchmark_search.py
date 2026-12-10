@@ -95,7 +95,6 @@ class Command(BaseCommand):
             Product(
                 title=title(),
                 description="Product description.",
-                image=f"https://cdn.example.com/images/{n}/400",
                 sku=f"BENCH-{n:06d}",
                 price=Decimal(rng.randint(10, 10_000)) / 100,
                 category=rng.choice(leaves),

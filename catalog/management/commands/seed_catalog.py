@@ -10,16 +10,19 @@ With --if-empty it does nothing once the catalog has ever had data, which is
 how the Docker container seeds a brand new database on its first start.
 """
 
+import io
 from decimal import Decimal
 
+from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from PIL import Image as PillowImage
+from PIL import ImageDraw, ImageFont
 
-from catalog.models import Category, Product
+from catalog.models import Category, Image, Product
 
-# Demo images come from a placeholder service that draws the SKU on the
-# image; a real catalog would point to its own CDN the same way.
-IMAGE_URL = "https://placehold.co/400x400/png?text={sku}"
+IMAGE_SIZE = 400
+IMAGE_COLORS = ["#2e7d32", "#1565c0", "#ad1457", "#ef6c00", "#6a1b9a", "#00838f"]
 
 # A category maps either to its subcategories (a dict) or to its products
 # (a list of SKU, title, price in EUR, description).
@@ -301,14 +304,38 @@ class Command(BaseCommand):
                 self._seed(content, parent=category)
             else:
                 for sku, title, price, description in content:
-                    _, created = Product.objects.get_or_create(
+                    # Checked first, so an image is only made for a new product.
+                    if Product.objects.filter(sku=sku).exists():
+                        continue
+                    Product.objects.create(
                         sku=sku,
-                        defaults={
-                            "title": title,
-                            "description": description,
-                            "image": IMAGE_URL.format(sku=sku),
-                            "price": Decimal(price),
-                            "category": category,
-                        },
+                        title=title,
+                        description=description,
+                        image=placeholder_image(sku),
+                        price=Decimal(price),
+                        category=category,
                     )
-                    self.products_created += created
+                    self.products_created += 1
+
+
+def placeholder_image(sku: str) -> Image:
+    """A colored square with the SKU on it, stored like an uploaded image."""
+    color = IMAGE_COLORS[sum(map(ord, sku)) % len(IMAGE_COLORS)]
+    canvas = PillowImage.new("RGB", (IMAGE_SIZE, IMAGE_SIZE), color)
+    ImageDraw.Draw(canvas).text(
+        (IMAGE_SIZE / 2, IMAGE_SIZE / 2),
+        sku,
+        fill="white",
+        font=ImageFont.load_default(size=48),
+        anchor="mm",  # centered on that point
+    )
+    buffer = io.BytesIO()
+    canvas.save(buffer, "PNG")
+    content = buffer.getvalue()
+    return Image.objects.create(
+        file=ContentFile(content, name=f"{sku}.png"),
+        format="PNG",
+        width=IMAGE_SIZE,
+        height=IMAGE_SIZE,
+        size=len(content),
+    )

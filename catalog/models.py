@@ -175,7 +175,11 @@ class Image(TimestampedModel):
 class Product(TimestampedModel, VersionedModel, SoftDeleteModel):
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True)
-    image = models.URLField(max_length=500, blank=True)
+    # An uploaded image, by id. Clients get its URL in the response, built
+    # from the id alone. PROTECT: an image in use cannot be removed.
+    image = models.ForeignKey(
+        Image, on_delete=models.PROTECT, null=True, blank=True, related_name="products"
+    )
     sku = models.CharField(max_length=64, validators=[sku_validator])
     active_sku = models.GeneratedField(
         expression=active_value("sku"),
